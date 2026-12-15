@@ -20,7 +20,7 @@ PoS 0.3.1 requires core's `reserve_address_public` host API and extended wallet 
 - Satoshi or fiat prices, default/product taxes, inclusive/exclusive taxes, tips, custom tips and rounding up.
 - Lightning invoices and configured core hosted fiat checkout; QR codes and payment status.
 - Core on-chain wallets, fresh checkout addresses, Bitcoin QR codes, received amounts and confirmation checks.
-- Receipts and order slips through core's print dialog; optional print prompts after paid cashier checkouts; business name, address and tax ID.
+- PoS formats receipts and order slips with business details and optional print prompts after paid cashier checkouts. Printing requires the [LNbits HTML print bridge](https://github.com/lnbits/lnbits/pull/4451).
 - Recent terminal sales, paged owner sales, CSV exports of the visible page, and owner payment refresh. Receipts retain the sale-time exchange rate; paid Bitcoin sales show their current fiat value in history when rates are available.
 - Separate Lightning tip wallets and Lightning-address revenue shares, subject to core background-payment grants.
 - A separate customer display with websocket refresh hints and polling; mobile layout, fullscreen cashier mode where the browser supports it, and live core theme updates.
