@@ -77,8 +77,8 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: lnbits/lnbits
-          # Includes reserve_address_public and on-chain status bigint bindings.
-          ref: 4cfe9e6e471e71a3087b74d1c776b74054b4822a
+          # Includes the HTML print bridge from lnbits/lnbits#4451.
+          ref: 1c446f5848f2d628de35b57168eb687f5847b3c5
           path: .ci/lnbits
           persist-credentials: false
 
