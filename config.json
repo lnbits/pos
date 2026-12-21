@@ -3,7 +3,7 @@
   "name": "PoS",
   "tile": "/pos/static/assets/icon.png",
   "short_description": "Your Bitcoin counter. Products, tips, Lightning and on-chain checkout, powered by LNbits.",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "min_lnbits_version": "1.8.0-rc1",
   "extension_type": "wasm",
   "wasm": {
@@ -63,6 +63,11 @@
       },
       {
         "name": "sales",
+        "visibility": "authenticated",
+        "sync": true
+      },
+      {
+        "name": "record-cash",
         "visibility": "authenticated",
         "sync": true
       },
@@ -280,6 +285,12 @@
       "method": "GET",
       "path": "/sales",
       "export": "sales",
+      "auth": "user"
+    },
+    {
+      "method": "POST",
+      "path": "/sales/cash",
+      "export": "record-cash",
       "auth": "user"
     },
     {
@@ -505,7 +516,7 @@
     },
     {
       "id": "ext.storage.transaction",
-      "description": "Atomically authorize and reserve ATM withdrawals and merchant actions."
+      "description": "Atomically reserve cash confirmations, ATM withdrawals and merchant actions."
     },
     {
       "id": "wallet.list",
@@ -547,6 +558,10 @@
     {
       "id": "wallet.payments.refresh",
       "description": "Let the owner refresh a pending checkout in their own wallet."
+    },
+    {
+      "id": "wallet.cash_settlement",
+      "description": "Record cash in your fiat wallet only after your manual confirmation of a saved sale."
     },
     {
       "id": "wallet.create_fiat_invoice_public",
