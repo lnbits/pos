@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createCheckoutCompletion,receiptRate,currentFiatValue} from '../ui/receipt.js';
+import {createCheckoutCompletion,receiptRate,currentFiatValue,receiptHtml} from '../ui/receipt.js';
 
 const context={role:'cashier',checkoutId:'sale_12345',history:false};
 const receipt={id:context.checkoutId,status:'paid',method:'lightning',amount_sat:2500,sale:{currency:'USD',exchange_rate:1000},business:{only_show_sats_on_bitcoin:true}};
@@ -45,4 +45,37 @@ test('history values Bitcoin at the current rate without changing sale data',()=
   assert.equal(currentFiatValue({...receipt,sale:{currency:'KWD'}},2000),1250);
   for(const change of [{method:'fiat'},{status:'pending'},{amount_sat:undefined},{amount_sat:0},{sale:{currency:'sat'}}])assert.equal(currentFiatValue({...receipt,...change},2000),null);
   for(const rate of [undefined,0,-1,Infinity,NaN])assert.equal(currentFiatValue(receipt,rate),null);
+});
+
+const saleForPrint={
+  ...receipt,terminal_name:'Counter',created_at:100,
+  business:{...receipt.business,name:'A & B',address:'Main St',vat_id:'123'},
+  sale:{...receipt.sale,note:'<img src=x>',tax_inclusive:true,subtotal_minor:500,
+    tax_minor:50,tip_minor:25,total_minor:525,
+    items:[{title:'Tea <large>',quantity:2,price_minor:250,note:'</td><script>1</script>'}]}
+};
+const print=(sale,order=false)=>receiptHtml(sale,order,(value,currency)=>
+  (value/100).toFixed(2)+' '+currency,time=>'time '+time);
+
+test('receipt HTML preserves amounts, tax, exchange rate and on-chain payment details',()=>{
+  const html=print({...saleForPrint,method:'onchain',onchain:{network:'regtest',address:'bcrt1test'}});
+  for(const field of ['Receipt','time 100','Counter','A &amp; B','Main St','VAT: 123',
+    'Rate:','Subtotal: 5.00 USD','Tax (included): 0.50 USD','Tip: 0.25 USD','Total: 5.25 USD',
+    'Bitcoin amount: 2500 sats','Network: regtest','Address: bcrt1test','Unit price','2.50 USD'])
+    assert.ok(html.includes(field),field);
+  const fiat=print({...saleForPrint,method:'fiat'});
+  assert.doesNotMatch(fiat,/Bitcoin amount|Rate:/);
+});
+
+test('both layouts escape sale text and the order slip omits all prices',()=>{
+  for(const html of [print(saleForPrint),print(saleForPrint,true)]){
+    assert.match(html,/Tea &lt;large&gt;/);
+    assert.match(html,/&lt;img src=x&gt;/);
+    assert.match(html,/&lt;\/td&gt;&lt;script&gt;/);
+    assert.doesNotMatch(html,/<img|<script/);
+  }
+  const order=print(saleForPrint,true);
+  assert.match(order,/<h1>Order<\/h1>/);
+  assert.match(order,/<td>2<\/td>/);
+  assert.doesNotMatch(order,/price|Subtotal|Tax|Rate:|Total:|Tip:|USD|sats/);
 });

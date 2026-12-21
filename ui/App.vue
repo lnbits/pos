@@ -6,7 +6,7 @@ import {cartStorage,checkoutSession,appearanceStorage} from './storage.js';
 import {applyCoreTheme} from './theme.js';
 import {calculateSale,decimal,minor,productCategories} from '../src/domain.js';
 import {keypadAmount,keypadShortcut} from './keypad.js';
-import {createCheckoutCompletion,receiptRate,currentFiatValue} from './receipt.js';
+import {createCheckoutCompletion,receiptRate,currentFiatValue,receiptHtml} from './receipt.js';
 
 const bridge=createBridge(),local=cartStorage(bridge),appearance=appearanceStorage(bridge);
 const loading=ref(true),busy=ref(false),error=ref(''),notice=ref(''),isPublic=ref(false),link=ref('');
@@ -181,10 +181,7 @@ async function heldCarts(){await run(async()=>{held.value=await local.list();sho
 async function resume(id){await run(async()=>{if(items.value.length&&!await ask('Replace the current cart?'))return;const c=await local.load(id);items.value=c.items;tip.value=c.tip||'0';note.value=c.note||'';await local.remove(id);showHeld.value=false;});}
 async function removeHeld(id){await run(async()=>{await local.remove(id);held.value=await local.list();});}
 async function print(c,order=false){
-  const s=c.sale,b=c.business;
-  const lines=[timestamp(c.created_at),c.terminal_name,`Payment: ${c.method} · ${c.status}`,b.name,b.address,b.vat_id?`VAT: ${b.vat_id}`:'',s.note].filter(Boolean);
-  if(!order){const rate=receiptRate(c);if(rate)lines.push(rate);lines.push(`Subtotal: ${money(s.subtotal_minor,s.currency)}`,`Tax${s.tax_inclusive?' (included)':''}: ${money(s.tax_minor,s.currency)}`,`Tip: ${money(s.tip_minor,s.currency)}`,`Total: ${money(s.total_minor,s.currency)}`);if(c.method==='lightning'||c.method==='onchain'||!b.only_show_sats_on_bitcoin)lines.push(`Bitcoin amount: ${c.amount_sat} sats`);if(c.onchain)lines.push(`Network: ${c.onchain.network}`,`Address: ${c.onchain.address}`);}
-  await bridge.request('ui.print_document',{title:order?'Order':'Receipt',lines,columns:order?['Item','Quantity','Note']:['Item','Quantity','Unit price','Note'],rows:s.items.map(l=>order?[l.title,l.quantity,l.note]:[l.title,l.quantity,money(l.price_minor,s.currency),l.note])});
+  await bridge.request('ui.print_document',{html:receiptHtml(c,order,money,timestamp)});
 }
 onMounted(async()=>{
   document.addEventListener('keydown',handleKeypad);
