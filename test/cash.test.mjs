@@ -6,6 +6,7 @@ import {createPos,invoke} from '../src/pos.js';
 
 const settings={currency:'USD',fiat_wallet:'alice_fiat',cash_enabled:true};
 const payment={status:'success',paymentHash:'a'.repeat(64)};
+const credit={...payment,amountMsat:12340000n,success:true,pending:false};
 
 function approve(receipt) {
   return {id:receipt.terminal_id,checkout_id:receipt.id,total_minor:receipt.sale.total_minor,
@@ -16,7 +17,8 @@ function setup() {
   const h=fixture();
   const calls=[];
   h.host.recordCashPayment=request=>{calls.push(request);return payment;};
-  h.host.rate=()=>assert.fail('Cash must not require a separate exchange rate.');
+  const rate=h.host.rate;
+  h.host.rate=()=>assert.fail('A public cash request must not require a rate.');
   const t=h.create({...settings,remote_enabled:true,tax_default:20,tax_inclusive:false,
     tips_enabled:true,tip_wallet:'alice_tips',revenue_address:'test@example.com',revenue_percent:10,
     products:[{id:'product_01',title:'Tea',price:'5.00'}]});
@@ -24,6 +26,15 @@ function setup() {
     total_minor:1,currency:'JPY',wallet_id:'bob_fiat',action:'confirm',status:'paid',payment_hash:payment.paymentHash});
   const c=h.pos.createCheckout(input);
   const receipt=h.pos.saleReceipt({checkoutId:c.id});
+  h.host.rate=rate;
+  h.host.refreshPayment=(wallet,hash)=>{
+    assert.equal(wallet,'alice_fiat');
+    assert.equal(hash,payment.paymentHash);
+    const saved=h.host.db.get('checkouts',c.id);
+    assert.equal(saved.status,'review');
+    assert.equal(saved.payment_hash,hash);
+    return credit;
+  };
   return {h,t,c,input,receipt,approval:approve(receipt),calls};
 }
 
@@ -85,6 +96,7 @@ test('cashier requests use calculated totals and never expose approval credentia
   assert.equal(receipt.wallet_id,'alice_fiat');
   assert.equal(receipt.terminal_id,t.id);
   assert.ok(receipt.cash_token);
+  h.host.rate=()=>assert.fail('Public cash views and retries must not require a rate.');
   const cashier={link:t.cashier_link,checkoutId:c.id};
   for (const projection of [c,h.pos.getTerminal(cashier),h.pos.getTerminal({link:t.display_link}),
     h.pos.checkoutStatus({...cashier,...approval}),h.pos.publicHistory(cashier),h.pos.sales({})]) {
@@ -103,6 +115,7 @@ test('cashier requests use calculated totals and never expose approval credentia
 
 test('approval binds the saved sale, terminal, amount, unit, wallet, token and owner',()=>{
   const {h,approval,calls}=setup();
+  h.host.rate=()=>assert.fail('Only valid owner approvals may request a rate.');
   for (const [key,value] of Object.entries({id:'pos_other',checkout_id:'sale_other',total_minor:1233,
     currency:'EUR',wallet_id:'bob_fiat',cash_token:'bad_token',action:'pay'})) {
     assert.throws(()=>h.pos.recordCash({...approval,[key]:value}));
@@ -145,6 +158,12 @@ test('confirming cash reserves once before dispatch and preserves payment proof 
   const sale=setup();
   const {h,c,approval,calls}=sale;
   const record=h.host.recordCashPayment;
+  let rates=0;
+  h.host.rate=currency=>{
+    assert.equal(currency,'USD');
+    assert.equal(++rates,1);
+    return {rate:1000};
+  };
   h.host.recordCashPayment=request=>{
     assert.equal(h.host.db.get('checkouts',c.id).status,'review');
     assert.equal(createPos(h.host).recordCash(approval).status,'review');
@@ -152,6 +171,8 @@ test('confirming cash reserves once before dispatch and preserves payment proof 
   };
   const paid=h.pos.recordCash(approval);
   assert.equal(paid.status,'paid');
+  assert.equal(rates,1);
+  assert.equal(h.pos.saleReceipt({checkoutId:c.id}).amount_msat,12340000);
   assert.equal(paid.payment_hash,payment.paymentHash);
   assert.deepEqual(calls,[{walletId:'alice_fiat',amount:12.34,currency:'USD',memo:'PoS cash '+c.id}]);
   const restarted=createPos(h.host);
@@ -165,6 +186,7 @@ test('confirming cash reserves once before dispatch and preserves payment proof 
 test('rejection is final and never dispatches, including when a stale confirmation arrives',()=>{
   const sale=setup();
   const {h,approval,calls}=sale;
+  h.host.rate=()=>assert.fail('Rejections and stale confirmations must not fetch rates.');
   assert.equal(h.pos.recordCash({...approval,action:'reject'}).status,'failed');
   assert.equal(createPos(h.host).recordCash(approval).status,'failed');
   checkStatus(sale,'failed');
@@ -208,7 +230,7 @@ test('uncertain cash entries stay reserved across restart, polling, events and r
     assert.equal(restarted.recordCash({...approval,action:'reject'}).status,'review');
     const receipt=restarted.saleReceipt({checkoutId:c.id});
     assert.equal(receipt.cash_token,undefined);
-    assert.equal(receipt.payment_hash,'');
+    assert.equal(receipt.payment_hash,outcome==='write' ? payment.paymentHash : '');
     checkStatus(sale,'review');
     assert.equal(calls.length,1);
   }
@@ -229,6 +251,7 @@ test('cash respects fiat precision and refuses a fourth decimal that core would 
       continue;
     }
     const c=h.pos.createCheckout(input);
+    h.host.refreshPayment=()=>credit;
     h.host.recordCashPayment=request=>{
       assert.equal(request.amount,Number(price));
       assert.equal(request.currency,currency);
@@ -252,4 +275,79 @@ test('cashier retries recover the original receipt across catalog and payment se
   assert.equal(restarted.createCheckout(input).status,'failed');
   assert.equal(restarted.sales({}).total,1);
   assert.equal(calls.length,0);
+});
+
+test('owner preflight rejects a zero-sat cash entry before reservation and accepts exactly one satoshi',()=>{
+  const h=fixture();
+  const wallets=h.host.wallets();
+  wallets.find(w=>w.wallet_type==='fiat').currency='IDR';
+  h.host.wallets=()=>wallets;
+  h.host.currencies=()=>['IDR'];
+  const t=h.create({...settings,currency:'IDR',products:[{id:'product_01',title:'Tea',price:'1.00'}]});
+  h.host.rate=()=>assert.fail('Public cash must not fetch rates.');
+  const c=h.pos.createCheckout(h.sale(t,{method:'cash'}));
+  const approval=approve(h.pos.saleReceipt({checkoutId:c.id}));
+  const tx=h.host.db.transaction;
+  let inTransaction=false,records=0;
+  h.host.db.transaction=action=>tx(()=>{
+    inTransaction=true;
+    try{return action();}finally{inTransaction=false;}
+  });
+  h.host.recordCashPayment=()=>{records++;return payment;};
+  for (const rate of [0.5,0.99999,0,-1,NaN,Infinity]) {
+    h.host.rate=currency=>{
+      assert.equal(currency,'IDR');
+      assert.equal(inTransaction,false);
+      return {rate};
+    };
+    assert.throws(()=>h.pos.recordCash(approval),/one satoshi|rate is unavailable/);
+    assert.equal(h.pos.saleReceipt({checkoutId:c.id}).status,'pending');
+    assert.equal(records,0);
+  }
+  h.host.rate=()=>({rate:1});
+  h.host.refreshPayment=()=>({...credit,amountMsat:1000n});
+  assert.equal(h.pos.recordCash(approval).status,'paid');
+  assert.equal(h.pos.saleReceipt({checkoutId:c.id}).amount_msat,1000);
+  assert.equal(records,1);
+});
+
+test('cash confirmation rechecks pending state if rejection races the rate lookup',()=>{
+  const {h,approval,calls}=setup();
+  h.host.rate=()=>{
+    assert.equal(createPos(h.host).recordCash({...approval,action:'reject'}).status,'failed');
+    return {rate:1000};
+  };
+  assert.equal(h.pos.recordCash(approval).status,'failed');
+  assert.equal(calls.length,0);
+});
+
+test('a zero, mismatched or unverified credit stays in review with its payment hash and no second dispatch',()=>{
+  for (const result of ['trap',null,{amountMsat:0n},{amountMsat:-1n},{amountMsat:2n**63n},
+    {amountMsat:true},{paymentHash:'b'.repeat(64)},{status:'failed'},{pending:true},{success:false}]) {
+    const sale=setup();
+    const {h,c,approval,calls}=sale;
+    let lookups=0;
+    h.host.refreshPayment=(wallet,hash)=>{
+      lookups++;
+      assert.equal(wallet,approval.wallet_id);
+      assert.equal(hash,payment.paymentHash);
+      const saved=h.pos.saleReceipt({checkoutId:c.id});
+      assert.equal(saved.status,'review');
+      assert.equal(saved.payment_hash,hash);
+      if(result==='trap')throw Error('interrupted after core credit');
+      return result===null ? null : {...credit,...result};
+    };
+    if (result==='trap') assert.throws(()=>h.pos.recordCash(approval),/interrupted/);
+    else assert.equal(h.pos.recordCash(approval).status,'review');
+    h.host.rate=()=>assert.fail('Never retry a dispatched cash transaction.');
+    const restarted=createPos(h.host);
+    assert.equal(restarted.recordCash(approval).status,'review');
+    assert.equal(restarted.recordCash({...approval,action:'reject'}).status,'review');
+    const receipt=restarted.saleReceipt({checkoutId:c.id});
+    assert.equal(receipt.payment_hash,payment.paymentHash);
+    assert.equal(receipt.amount_msat,0);
+    checkStatus(sale,'review');
+    assert.equal(lookups,1);
+    assert.equal(calls.length,1);
+  }
 });

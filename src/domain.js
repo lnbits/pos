@@ -150,6 +150,15 @@ export function calculateSale(terminal, input) {
   return {items:lines,currency:terminal.currency,subtotal_minor:subtotal,tax_minor:tax,tax_inclusive:terminal.tax_inclusive,tip_minor:tip,total_minor:integer(base+tip,'sale total',1,1e12),note:text(input.note,'sale note',240)};
 }
 
+export function cashAmount(sale) {
+  // Core stores fiat transactions with at most three decimal places.
+  const places=digits(sale.currency);
+  if (!/^[A-Z]{3}$/.test(sale.currency) || (places>3 && sale.total_minor % 10**(places-3))) {
+    fail('Cash totals must be in fiat with at most three decimal places.');
+  }
+  return integer(sale.total_minor,'cash amount',1,1e12) / 10**places;
+}
+
 export function publicTerminal(t) {
   const {name,currency,tax_inclusive,tax_default,allow_price_adjustment,tips_enabled,tip_options,products,business_name,business_address,business_vat_id,only_show_sats_on_bitcoin} = t;
   return {name,currency,tax_inclusive,tax_default,allow_price_adjustment,tips_enabled,tip_options,products,business_name,business_address,business_vat_id,only_show_sats_on_bitcoin,enable_receipt_print:t.enable_receipt_print===true,fiat_enabled:!!t.provider,cash_enabled:t.cash_enabled===true,onchain_enabled:t.onchain_enabled===true,onchain_network:t.onchain_enabled ? t.onchain_network : ''};

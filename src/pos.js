@@ -1,7 +1,7 @@
 import {importImage,deleteImage,checkImages} from './images.js';
 import {atm} from './atm.js';
 import {merchants} from './merchants.js';
-import {InputError, object, identifier, integer, normalizeTerminal, cartFingerprint, calculateSale, publicTerminal, digits, percent, proportion, fail} from './domain.js';
+import {InputError, object, identifier, integer, normalizeTerminal, cartFingerprint, calculateSale, cashAmount, publicTerminal, digits, percent, proportion, fail} from './domain.js';
 import {reserveOnchain,readOnchain,onchainView} from './onchain.js';
 
 // The host scopes every private storage operation to its invocation owner.
@@ -285,17 +285,30 @@ export function createPos(host) {
     recordCash(input) {
       if (!['confirm','reject'].includes(input.action)) fail('Choose whether to record or reject this cash request.');
       const confirm=input.action==='confirm';
-      // Listing wallets is not permitted inside a storage transaction. Core
-      // independently checks current ownership on the direct user POST.
-      const wallets=confirm ? host.wallets() : [];
-      const {c,t,request}=db.transaction(()=>{
+      const cashReceipt=()=>{
         const c=checkout(input.checkout_id,identifier(input.id));
         const data=payload(c),sale=data.sale;
         if (c.method!=='cash' || !data.cash_token || input.cash_token!==data.cash_token ||
             input.wallet_id!==c.wallet || input.currency!==sale.currency || input.total_minor!==sale.total_minor) {
           fail('Review the original cash receipt before confirming.');
         }
-        // Never repeat a dispatch, including one interrupted before its reply.
+        return {c,data,sale};
+      };
+      // Rates and wallet metadata must be read outside storage transactions.
+      // Core converts to whole sats and can otherwise record a zero credit.
+      let wallets;
+      if (confirm) {
+        const {c,sale}=cashReceipt();
+        if (c.status!=='pending') return view(c);
+        const rate=host.rate(sale.currency).rate;
+        const sats=cashAmount(sale)*rate;
+        if (!Number.isFinite(rate) || !Number.isFinite(sats) || rate<=0) fail('Exchange rate is unavailable.');
+        if (sats<1) fail('Cash must be worth at least one satoshi.');
+        wallets=host.wallets();
+      }
+      const {c,t,request}=db.transaction(()=>{
+        // Recheck the binding and reservation after the external reads.
+        const {c,data,sale}=cashReceipt();
         if (c.status!=='pending') return {c};
         const {t,settings}=confirm ? access(data.cash_link,true) : {t:db.get('terminals',c.terminal_id)};
         let request;
@@ -312,13 +325,21 @@ export function createPos(host) {
         return {c,t,request};
       });
       if (request) {
-        // Each call creates a new ledger entry. A trap leaves the persisted
-        // review state intact. Only a successful host receipt proves payment.
+        // Each call creates a new entry. Preserve its reference even if the
+        // rate changed or verification traps after core committed the payment.
         const result=host.recordCashPayment(request);
         if (result?.status==='success' && typeof result.paymentHash==='string' && /^[a-f0-9]{64}$/.test(result.paymentHash)) {
           c.payment_hash=result.paymentHash;
-          c.status='paid';
           save('checkouts',c);
+          const credit=host.refreshPayment(c.wallet,c.payment_hash);
+          const amount=typeof credit?.amountMsat==='bigint' ? Number(credit.amountMsat) : credit?.amountMsat;
+          if (credit?.paymentHash===c.payment_hash && credit.status==='success' &&
+              credit.success===true && credit.pending===false &&
+              Number.isSafeInteger(amount) && amount>0) {
+            c.amount_msat=amount;
+            c.status='paid';
+            save('checkouts',c);
+          }
         }
       }
       if (t) notify(t);
@@ -353,15 +374,6 @@ export function createPos(host) {
 export function invoke(pos,method,json) {
   try { return JSON.stringify({ok:true,data:pos[method](object(JSON.parse(json)))}); }
   catch (error) { return JSON.stringify({ok:false,error:error instanceof InputError ? error.message : 'Request could not be completed. Please try again or contact the terminal owner.'}); }
-}
-
-function cashAmount(sale) {
-  // Core stores fiat transactions with at most three decimal places.
-  const places=digits(sale.currency);
-  if (!/^[A-Z]{3}$/.test(sale.currency) || (places>3 && sale.total_minor % 10**(places-3))) {
-    fail('Cash totals must be in fiat with at most three decimal places.');
-  }
-  return integer(sale.total_minor,'cash amount',1,1e12) / 10**places;
 }
 
 function currentRate(host,currency) {
