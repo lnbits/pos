@@ -7,7 +7,7 @@ import {productImage} from './product-image.js';
 import {createBridge} from './bridge.js';
 import {cartStorage,checkoutSession,appearanceStorage} from './storage.js';
 import {applyCoreTheme} from './theme.js';
-import {calculateSale,decimal,minor,productCategories} from '../src/domain.js';
+import {calculateSale,cashAmount,decimal,minor,productCategories} from '../src/domain.js';
 import {keypadAmount,keypadShortcut} from './keypad.js';
 import {createCheckoutCompletion,receiptRate,currentFiatValue,receiptHtml} from './receipt.js';
 
@@ -136,7 +136,7 @@ const onchainWallets=computed(()=>meta.value.wallets.filter(w=>w.wallet_type==='
 function money(value,currency=currentCurrency.value){return `${decimal(value,currency)} ${currency==='sat'?'sats':currency}`;}
 function timestamp(value){return new Date(value*1000).toLocaleString();}
 function clone(value){return JSON.parse(JSON.stringify(value));}
-function blank(){return {name:'',currency:'sat',wallet:'',tip_wallet:'',fiat_wallet:'',provider:'',onchain_enabled:false,onchain_wallet_id:'',onchain_zero_conf:false,tax_inclusive:true,tax_default:0,allow_price_adjustment:true,tips_enabled:false,tip_options:[10,15,20],revenue_address:'',revenue_percent:0,business_name:'',business_address:'',business_vat_id:'',only_show_sats_on_bitcoin:true,enable_receipt_print:false,remote_enabled:false,products:[]};}
+function blank(){return {name:'',currency:'sat',wallet:'',tip_wallet:'',fiat_wallet:'',cash_enabled:false,provider:'',onchain_enabled:false,onchain_wallet_id:'',onchain_zero_conf:false,tax_inclusive:true,tax_default:0,allow_price_adjustment:true,tips_enabled:false,tip_options:[10,15,20],revenue_address:'',revenue_percent:0,business_name:'',business_address:'',business_vat_id:'',only_show_sats_on_bitcoin:true,enable_receipt_print:false,remote_enabled:false,products:[]};}
 async function run(fn){if(busy.value)return;busy.value=true;error.value='';notice.value='';try{return await fn();}catch(e){error.value=e.message||'Something went wrong.';}finally{busy.value=false;}}
 async function loadAdmin(){[terminals.value,meta.value]=await Promise.all([bridge.api('/terminals'),bridge.api('/metadata')]);}
 async function edit(t){await run(async()=>{editor.value=t?{...blank(),...await bridge.api(`/terminals/${encodeURIComponent(t.id)}`)}:blank();});}
@@ -197,6 +197,25 @@ async function loadRates(rows,publicHistory=false){
   return Object.fromEntries(results);
 }
 function valueNow(c,rates){const value=currentFiatValue(c,rates[c.sale.currency]);return value===null?'':money(value,c.sale.currency);}
+const cashReview=ref(null);
+async function reviewCash(row){await run(async()=>{
+  const receipt=await bridge.api('/sales/'+encodeURIComponent(row.id));
+  if(receipt.method!=='cash'||receipt.status!=='pending'||!receipt.cash_token){await loadSales();return;}
+  cashReview.value=receipt;
+});}
+async function decideCash(action){await run(async()=>{
+  const receipt=cashReview.value;
+  if(!receipt)return;
+  const {total_minor,currency}=receipt.sale;
+  cashReview.value=null;
+  try {
+    await bridge.api('/sales/cash','POST',{id:receipt.terminal_id,checkout_id:receipt.id,total_minor,currency,wallet_id:receipt.wallet_id,cash_token:receipt.cash_token,action});
+  } catch(e) {
+    const refused=['Cash must be worth at least one satoshi.','Exchange rate is unavailable.','The terminal or its fiat wallet changed. Review this sale manually.'];
+    error.value=refused.includes(e.message)?e.message+' No cash entry was requested.':'Cash decision unconfirmed. Check the sale and the wallet for PoS cash '+receipt.id+' before taking further action.';
+  }
+  await loadSales();
+});}
 async function printOwnerReceipt(c){await run(async()=>{const receipt=await bridge.api(`/sales/${encodeURIComponent(c.id)}`);await print(receipt);});}
 async function pageSales(delta){await run(async()=>{offset.value=Math.max(0,offset.value+delta);await loadSales();});}
 async function reconcile(c){await run(async()=>{const result=await bridge.api('/sales/reconcile','POST',{id:salesTerminal.value.id,checkout_id:c.id});await loadSales();if(result.onchain&&!result.onchain.status_available)error.value='Core has not synced this Bitcoin payment yet. Check again after sync.';});}
@@ -239,7 +258,7 @@ function startPayment(method=null){
   error.value='';pendingMethod.value=method;
   if(terminal.value.tips_enabled){showRound.value=false;showTips.value=true;}else chooseMethod();
 }
-function chooseMethod(){showTips.value=false;if(pendingMethod.value)checkout(pendingMethod.value);else if(terminal.value.fiat_enabled||terminal.value.onchain_enabled)showMethods.value=true;else checkout('lightning');}
+function chooseMethod(){showTips.value=false;if(pendingMethod.value)checkout(pendingMethod.value);else if(terminal.value.fiat_enabled||terminal.value.cash_enabled||terminal.value.onchain_enabled)showMethods.value=true;else checkout('lightning');}
 function tipSelected(pct){setTip(pct);chooseMethod();}
 function roundSelected(){error.value='';roundTotal();if(!error.value)chooseMethod();}
 function pay(method){showMethods.value=false;checkout(method);}
@@ -247,6 +266,7 @@ function setTip(pct){if(!preview.value)return;const base=preview.value.total_min
 function roundTotal(){try{if(!preview.value)return;const base=preview.value.total_minor-preview.value.tip_minor,target=minor(rounding.value,currentCurrency.value);if(target<base)throw Error('Round-up total must cover the sale.');tip.value=decimal(target-base,currentCurrency.value);}catch(e){error.value=e.message;}}
 async function clearCart(){try{await session?.clear();items.value=[];keypad.value='';note.value='';tip.value='0';rounding.value='';cashierAttempt.value=null;invoice.value=null;invoiceQr.value='';qrSequence++;activeCheckoutId='';printPrompt.value=null;return true;}catch(e){error.value=e.message;return false;}}
 async function checkout(method){await run(async()=>{
+  if(method==='cash'&&!cashierAttempt.value)cashAmount(preview.value);
   if(!cashierAttempt.value)cashierAttempt.value={link:link.value,action_id:crypto.randomUUID().replaceAll('-',''),method,items:clone(items.value),tip:tip.value,note:note.value};
   await session.save(clone(cashierAttempt.value));
   const checkout=await bridge.api(`/terminal/${link.value}/checkout`,'POST',cashierAttempt.value);
@@ -278,7 +298,8 @@ async function poll(){
 async function closeCheckout(){
   if(receiptOnly.value){receiptOnly.value=false;await setInvoice(previousCheckout);previousCheckout=null;return;}
   if(invoice.value?.status==='paid'||invoice.value?.status==='failed'){await clearCart();return;}
-  if(await ask('This checkout may still be paid. Start a separate sale? You can find this one in Receipts.'))await clearCart();
+  const warning=cashierAttempt.value?.method==='cash'?'The owner may still record this cash payment. Check All sales before collecting any money again. Start a separate sale?':'This checkout may still be paid. Start a separate sale? You can find this one in Receipts.';
+  if(await ask(warning))await clearCart();
 }
 async function recent(){await run(async()=>{history.value=await bridge.api(`/terminal/${link.value}/history`);historyRates.value={};showHistory.value=true;const rows=history.value;loadRates(rows,true).then(rates=>{if(history.value===rows)historyRates.value=rates;});});}
 async function viewReceipt(c){await run(async()=>{const receipt=c.method==='onchain'?(await bridge.api(`/terminal/${link.value}?checkoutId=${encodeURIComponent(c.id)}`)).latest:await bridge.api(`/terminal/${link.value}/status?checkoutId=${encodeURIComponent(c.id)}`);previousCheckout=invoice.value;receiptOnly.value=true;showHistory.value=false;await setInvoice(receipt);});}
@@ -358,10 +379,11 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',handleKeypad);docume
         <q-btn v-if="items.some(l=>!l.product_id)" flat dense no-caps label="Manual input" @click="switchView" :disable="!!cashierAttempt" />
         <div class="row justify-between text-h6"><span>Total</span><span>{{money(preview?.total_minor||0)}}</span></div>
         <div class="row q-col-gutter-sm">
-          <div class="col"><q-btn rounded unelevated color="primary" icon="bolt" :label="cashierAttempt?'Check / retry':'Lightning'" class="full-width payment-button" @click="startPayment('lightning')" :disable="busy||!preview" /></div>
+          <div class="col"><q-btn rounded unelevated color="primary" icon="bolt" :label="cashierAttempt?'Check / retry':'Lightning'" class="full-width payment-button" @click="startPayment('lightning')" :disable="busy||(!preview&&!cashierAttempt)" /></div>
           <div v-if="terminal.onchain_enabled&&!cashierAttempt" class="col"><q-btn rounded unelevated color="primary" icon="currency_bitcoin" label="On-chain" class="full-width payment-button" @click="startPayment('onchain')" :disable="busy||!preview" /></div>
           <div v-if="terminal.fiat_enabled&&!cashierAttempt" class="col"><q-btn rounded unelevated color="secondary" icon="qr_code" :label="currentCurrency" class="full-width payment-button" @click="startPayment('fiat')" :disable="busy||!preview" /></div>
         </div>
+        <q-btn v-if="terminal.cash_enabled&&!cashierAttempt" rounded outline color="primary" icon="payments" class="full-width" label="Cash" @click="startPayment('cash')" :disable="busy||!preview" />
         <q-btn color="negative" outline class="full-width" label="Clear cart" @click="clearCart" :disable="busy||!!cashierAttempt||!items.length" />
       </div>
     </div>
@@ -371,6 +393,9 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',handleKeypad);docume
     <q-page class="q-pa-md">
       <q-banner v-if="error" role="alert" class="bg-negative text-white q-mb-md" inline-actions>{{error}}<template #action><q-btn flat round icon="close" @click="error=''" aria-label="Dismiss error" /></template></q-banner>
       <q-banner v-if="notice" role="status" class="q-mb-md" inline-actions>{{notice}}<template #action><q-btn flat round icon="close" @click="notice=''" aria-label="Dismiss message" /></template></q-banner>
+      <q-banner v-if="cashierAttempt?.method==='cash'&&error&&!invoice" class="q-mb-md">Check All sales with the owner before leaving this request.
+        <template #action><q-btn flat label="Leave request" @click="closeCheckout" :disable="busy" /></template>
+      </q-banner>
       <div v-if="loading" class="text-center q-pa-xl"><q-spinner color="primary" size="md" /><p>Connecting to LNbits…</p></div>
 
       <section v-else-if="!isPublic" class="row q-col-gutter-md">
@@ -493,11 +518,13 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',handleKeypad);docume
       <q-card-section class="col scroll q-gutter-y-md">
         <q-input filled dense v-model="editor.name" maxlength="80" label="Name *" />
         <q-select filled dense v-model="editor.wallet" :options="lightningWallets" option-label="name" option-value="id" emit-value map-options label="Wallet *" />
-        <q-select filled dense v-model="editor.currency" :options="meta.currencies" label="Currency *" />
+        <q-select filled dense v-model="editor.currency" :options="meta.currencies" label="Currency *" @update:model-value="editor.cash_enabled=false;editor.fiat_wallet='';editor.provider=''" />
         <q-list bordered separator class="rounded-borders">
-          <q-expansion-item icon="payments" label="Payment methods" caption="Lightning and hosted card payments"><div class="q-pa-md q-gutter-y-md">
+          <q-expansion-item icon="payments" label="Payment methods" caption="Lightning, on-chain, hosted cards and cash"><div class="q-pa-md q-gutter-y-md">
             <q-select filled dense v-model="editor.provider" :options="[{label:'Disabled',value:''},...meta.providers.map(p=>({label:p,value:p}))]" emit-value map-options label="Fiat provider" :disable="editor.currency==='sat'" />
-            <q-select v-if="editor.provider" filled dense v-model="editor.fiat_wallet" :options="meta.wallets.filter(w=>w.wallet_type==='fiat'&&w.currency?.toUpperCase()===editor.currency)" option-label="name" option-value="id" emit-value map-options label="Fiat Wallet" />
+            <q-toggle v-if="editor.currency!=='sat'" v-model="editor.cash_enabled" label="Accept cash with owner confirmation" />
+            <p v-if="editor.cash_enabled" class="text-caption">After collecting cash, the signed-in owner must record it in All sales. Cash tips stay in the fiat wallet.</p>
+            <q-select v-if="editor.provider||editor.cash_enabled" filled dense v-model="editor.fiat_wallet" :options="meta.wallets.filter(w=>w.wallet_type==='fiat'&&w.currency?.toUpperCase()===editor.currency)" option-label="name" option-value="id" emit-value map-options label="Fiat Wallet" />
           </div></q-expansion-item>
           <q-expansion-item icon="currency_bitcoin" label="On-chain payments" :caption="editor.onchain_enabled?'Enabled':'Disabled'"><div class="q-pa-md q-gutter-y-md">
             <q-checkbox v-model="editor.onchain_enabled" label="Enable on-chain payments" />
@@ -638,7 +665,7 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',handleKeypad);docume
     <p v-if="error" class="text-negative" role="alert">{{error}}</p>
     <q-card-actions><q-btn flat color="primary" label="No, thanks" @click="tipSelected(0)" /><q-space /><q-btn flat color="grey" label="Close" v-close-popup /></q-card-actions>
   </q-card></q-dialog>
-  <q-dialog v-model="showMethods" position="top"><q-card class="lnbits__dialog-card q-pa-lg"><div class="row q-col-gutter-md"><div class="col"><q-btn rounded unelevated color="primary" icon="bolt" label="Lightning" class="full-width payment-button" @click="pay('lightning')" /></div><div v-if="terminal.onchain_enabled" class="col"><q-btn rounded unelevated color="primary" icon="currency_bitcoin" label="On-chain" class="full-width payment-button" @click="pay('onchain')" /></div><div v-if="terminal.fiat_enabled" class="col"><q-btn rounded unelevated color="secondary" icon="qr_code" :label="currentCurrency" class="full-width payment-button" @click="pay('fiat')" /></div></div><q-card-actions align="right"><q-btn flat color="grey" label="Close" v-close-popup /></q-card-actions></q-card></q-dialog>
+  <q-dialog v-model="showMethods" position="top"><q-card class="lnbits__dialog-card q-pa-lg"><div class="row q-col-gutter-md"><div class="col"><q-btn rounded unelevated color="primary" icon="bolt" label="Lightning" class="full-width payment-button" @click="pay('lightning')" /></div><div v-if="terminal.onchain_enabled" class="col"><q-btn rounded unelevated color="primary" icon="currency_bitcoin" label="On-chain" class="full-width payment-button" @click="pay('onchain')" /></div><div v-if="terminal.fiat_enabled" class="col"><q-btn rounded unelevated color="secondary" icon="qr_code" :label="currentCurrency" class="full-width payment-button" @click="pay('fiat')" /></div><div v-if="terminal.cash_enabled" class="col-12"><q-btn rounded outline color="primary" icon="payments" label="Cash" class="full-width" @click="pay('cash')" /></div></div><q-card-actions align="right"><q-btn flat color="grey" label="Close" v-close-popup /></q-card-actions></q-card></q-dialog>
 
   <q-dialog :model-value="!!share" position="top" @update:model-value="share=null">
     <q-card v-if="share" class="lnbits__dialog-card">
@@ -672,7 +699,12 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',handleKeypad);docume
           <p v-else class="q-mt-md" role="status">Payment status is unavailable while core syncs. Keep this checkout and check again.</p>
           <p v-if="invoice.status==='pending'">{{invoice.onchain.zero_conf?'Unconfirmed payments are accepted.':'Waiting for the full amount and one confirmation.'}}</p>
         </template>
-        <template v-if="invoice.status==='pending'">
+        <template v-if="invoice.method==='cash'">
+          <div class="text-h6">Cash #{{invoice.id.slice(-8)}}</div>
+          <p v-if="invoice.status==='pending'" role="status">Waiting for the owner to confirm cash in All sales.</p>
+          <p v-if="invoice.status==='review'" role="status">Ask the owner to check the wallet before taking another payment.</p>
+        </template>
+        <template v-else-if="invoice.status==='pending'">
           <q-input v-if="invoice.method!=='onchain'" filled dense readonly :model-value="invoice.payment_request" label="Payment request" @focus="$event.target.select()" />
           <q-btn v-if="invoice.method==='fiat'" flat color="primary" icon-right="open_in_new" label="Open checkout" class="q-mt-md" @click="open(invoice.payment_request)" :disable="busy" />
         </template>
@@ -680,7 +712,7 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',handleKeypad);docume
         <p v-if="invoice.status==='paid'">Thank you for your purchase.</p><p v-if="invoice.status==='failed'">Payment was not confirmed. Check the sale before starting again.</p>
       </q-card-section>
       <q-card-actions v-if="terminal?.role!=='display'" align="center">
-        <q-btn v-if="invoice.status==='pending'" outline color="grey" :label="invoice.onchain?'Copy address':invoice.method==='lightning'?'Copy invoice':'Copy URL'" @click="copy(invoice.onchain?.address||invoice.payment_request)" :disable="busy" />
+        <q-btn v-if="invoice.status==='pending'&&invoice.method!=='cash'" outline color="grey" :label="invoice.onchain?'Copy address':invoice.method==='lightning'?'Copy invoice':'Copy URL'" @click="copy(invoice.onchain?.address||invoice.payment_request)" :disable="busy" />
         <q-btn flat label="Print order" @click="run(()=>print(invoice,true))" :disable="busy" /><q-btn v-if="invoice.status==='paid'" flat label="Print receipt" @click="run(()=>print(invoice))" :disable="busy" />
         <q-btn v-if="invoice.status==='paid'||invoice.status==='failed'" color="primary" :label="receiptOnly?'Close receipt':'Next sale'" @click="closeCheckout" /><template v-else><q-btn flat label="Check status" @click="poll" :disable="busy" /><q-btn flat color="grey" label="Close" @click="closeCheckout" /></template>
       </q-card-actions>
@@ -721,8 +753,11 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',handleKeypad);docume
         <div class="row items-center justify-between q-mb-md"><span>{{sales.total}} checkouts</span><q-btn flat label="Export this page" @click="exportSales" :disable="busy" /></div>
         <q-markup-table flat>
           <thead><tr><th class="text-left">Date</th><th class="text-left">Total</th><th class="text-left">Method</th><th class="text-left">Status / shares</th><th class="text-left">Actions</th></tr></thead>
-          <tbody><tr v-for="c in sales.rows" :key="c.id"><td>{{timestamp(c.created_at)}}<div v-if="!salesTerminal.id" class="text-caption">{{c.terminal_name}}</div></td><td>{{money(c.sale.total_minor,c.sale.currency)}}<div v-if="receiptRate(c)" class="text-caption">{{receiptRate(c)}} at sale</div><div v-if="valueNow(c,salesRates)" class="text-caption">Now: {{valueNow(c,salesRates)}}</div></td><td>{{c.method}}</td><td>{{c.status}}<div v-for="(p,k) in c.payouts" :key="k" class="text-caption">{{k}}: {{p.state}} · {{p.amount_sat}} sats</div></td><td><q-btn flat label="Check" @click="reconcile(c)" :disable="busy" /><template v-if="c.status==='paid'">
-            <q-btn flat label="Orderdesk" @click="open(orderUrl(c.id))" :disable="busy" />
+          <tbody><tr v-for="c in sales.rows" :key="c.id"><td>{{timestamp(c.created_at)}}<div v-if="!salesTerminal.id" class="text-caption">{{c.terminal_name}}</div></td><td>{{money(c.sale.total_minor,c.sale.currency)}}<div v-if="receiptRate(c)" class="text-caption">{{receiptRate(c)}} at sale</div><div v-if="valueNow(c,salesRates)" class="text-caption">Now: {{valueNow(c,salesRates)}}</div></td><td>{{c.method}}<div v-if="c.method==='cash'" class="text-caption">#{{c.id.slice(-8)}}</div></td><td>{{c.status}}<div v-for="(p,k) in c.payouts" :key="k" class="text-caption">{{k}}: {{p.state}} · {{p.amount_sat}} sats</div></td><td><template v-if="c.method==='cash'">
+            <q-btn v-if="c.status==='pending'" color="primary" label="Review cash" @click="reviewCash(c)" :disable="busy" />
+            <div v-if="c.status==='review'" class="text-caption">Check the wallet for PoS cash {{c.id}}. Do not collect twice.</div>
+            </template><q-btn v-else flat label="Check" @click="reconcile(c)" :disable="busy" /><template v-if="c.status==='paid'">
+            <q-btn v-if="c.method!=='cash'" flat label="Orderdesk" @click="open(orderUrl(c.id))" :disable="busy" />
             <q-btn flat label="Copy ID" @click="copy(c.id)" :disable="busy" />
             <q-btn v-if="c.has_stock" flat label="Sync stock" @click="syncStock(c)" :disable="busy" />
             <div class="text-caption">{{c.stockMessage}}</div></template><q-btn flat label="Receipt" @click="printOwnerReceipt(c)" :disable="busy||c.status!=='paid'" /></td></tr></tbody>
@@ -730,6 +765,24 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',handleKeypad);docume
         <p class="text-caption q-mt-md">Shares marked “review” or “pending” need checking in the wallet. PoS never resends an uncertain payment automatically.</p><p v-if="error" role="alert" class="text-negative">{{error}}</p>
       </q-card-section>
       <q-card-actions align="right"><q-btn flat label="Previous" @click="pageSales(-50)" :disable="busy||offset===0" /><span>{{sales.rows.length?offset+1:0}}–{{offset+sales.rows.length}}</span><q-btn flat label="Next" @click="pageSales(50)" :disable="busy||offset+50>=sales.total" /></q-card-actions>
+    </q-card>
+  </q-dialog>
+  <q-dialog :model-value="!!cashReview" @update:model-value="cashReview=null">
+    <q-card v-if="cashReview" class="lnbits__dialog-card" style="overflow-wrap:anywhere">
+      <q-card-section>
+        <h2 class="text-h6 q-ma-none">Cash #{{cashReview.id.slice(-8)}}</h2>
+        <div>{{cashReview.terminal_name}} · {{timestamp(cashReview.created_at)}}</div>
+        <div class="text-h5 q-my-md">{{money(cashReview.sale.total_minor,cashReview.sale.currency)}}</div>
+        <div v-for="(line,index) in cashReview.sale.items" :key="index">{{line.quantity}} × {{line.title}}</div>
+        <div>Tip included · {{money(cashReview.sale.tip_minor,cashReview.sale.currency)}}</div>
+        <p class="q-mt-md">Wallet · {{meta.wallets.find(w=>w.id===cashReview.wallet_id)?.name}}<br>{{cashReview.wallet_id}}</p>
+        <p>Match the reference and amount to the cashier screen. Record only cash you have received.</p>
+      </q-card-section>
+      <q-card-actions align="right">
+        <q-btn flat label="Cancel" v-close-popup />
+        <q-btn flat color="negative" label="Reject request" @click="decideCash('reject')" :disable="busy" />
+        <q-btn color="primary" label="Record cash" @click="decideCash('confirm')" :disable="busy" />
+      </q-card-actions>
     </q-card>
   </q-dialog>
   <q-dialog :model-value="!!confirmation" persistent>

@@ -83,6 +83,17 @@ async def check_cash(api, call, base, token, wallet, fiat_rate):
             assert response.raise_for_status().json()["ok"] is False
         assert not await get_payments(wallet_id=fiat)
 
+        # A tiny converted amount would create a successful zero-credit entry.
+        # Reject it before dispatch and preserve the original pending request.
+        with patch(
+            "lnbits.core.wasm_ext.api.utils.get_fiat_rate_and_price_satoshis",
+            return_value=(0.05, 2_000_000_000.0),
+        ):
+            refused = (await api.post(CASH, json=confirm)).raise_for_status().json()
+        assert refused["ok"] is False and "one satoshi" in refused["error"]
+        assert (await call(receipt_path))["status"] == "pending"
+        assert not await get_payments(wallet_id=fiat)
+
         results = await asyncio.gather(
             *(call("/sales/cash", confirm) for _ in range(2))
         )
@@ -103,6 +114,7 @@ async def check_cash(api, call, base, token, wallet, fiat_rate):
             assert response.raise_for_status().json()["success"]
         paid = await call(receipt_path)
         assert paid["status"] == "paid" and "cash_token" not in paid
+        assert paid["amount_msat"] == payment.amount
         replay = await call("/sales/cash", confirm)
         assert replay["payment_hash"] == paid["payment_hash"] == payment.payment_hash
         assert len(await get_payments(wallet_id=fiat)) == 1

@@ -1,7 +1,7 @@
-# PoS 0.5.0 development prerelease
+# PoS 0.6.0 development prerelease
 
-Import PNG or JPEG product photos from approved HTTPS origins in the item editor or JSON catalog. Preview photos and replace or detach them. The cashier grid and list use LNbits thumbnails on desktop and mobile.
+Owners can opt into cash checkout for a fiat wallet. After collecting cash, match the reference and amount shown by the cashier with **All sales → Review cash**. Only the authenticated owner can record or reject the request. Cash tips stay in the receiving wallet.
 
-On upgrade, approve `assets` and `http.request` and allow only the HTTPS origins you trust. Imported photos become public, including embedded metadata. A photo must be at most 256 KiB and pass native validation and thumbnail generation. Existing catalogs and embedded images need no migration.
+Approve the new `wallet.cash_settlement` permission. Cash is off for existing terminals. Upgrading preserves catalogs and receipts. Check the wallet memo and reconcile any sale marked **review** manually. The extension never resends an ambiguous cash entry. NFC, live providers and physical devices remain unverified. No NFC credential is requested.
 
-Requires LNbits 1.8.0-rc1 with the APIs in [dev 1e194543](https://github.com/lnbits/lnbits/commit/1e19454393f2f3b8479ec2decd1e1ff636c20ea8). Use an isolated FakeWallet host. Cash settlement and secure NFC payments are unavailable on this revision. Physical devices and production providers remain unverified. Install the attached ZIP after verifying SHA256SUMS.
+Requires LNbits 1.8.0-rc1 with [dev 4b32abc8](https://github.com/lnbits/lnbits/commit/4b32abc8d08782eddfd8f204afac73784259c6c6) or newer. Install the attached ZIP on an isolated FakeWallet host after verifying SHA256SUMS.

@@ -6,7 +6,7 @@
 
 **Development status:** the WASM component and browser assets build successfully. Source tests and compiled-component checks pass against the core commit below. Manual visual checks remain pending. Treat this as a development release.
 
-The current CI baseline is [LNbits dev 1e194543](https://github.com/lnbits/lnbits/commit/1e19454393f2f3b8479ec2decd1e1ff636c20ea8). Use this revision or newer with public web manifests, authenticated WASM calls and the background-payment destination checks.
+The current CI baseline is [LNbits dev 4b32abc8](https://github.com/lnbits/lnbits/commit/4b32abc8d08782eddfd8f204afac73784259c6c6). Use this revision or newer with public web manifests, authenticated WASM calls, fiat wallet cash settlement and the background-payment destination checks.
 
 The owner screen follows TPoS's terminal table, expandable Items table and settings sections. The cashier uses the same four-column keypad with implicit decimal entry, product grid/list, right-hand cart, options menu and tip flow. PoS keeps its own name and logo and uses core's theme. Only supported payment methods are shown.
 
@@ -19,13 +19,14 @@ The declared minimum version is 1.8.0-rc1. Earlier builds with that version numb
 - Product carts and a numeric keypad with keyboard shortcuts; quantities, item notes and sale notes; held carts with optional names on the device. Color mode and tile size are remembered for that terminal on the device.
 - Satoshi or fiat prices, default/product taxes, inclusive/exclusive taxes, tips, custom tips and rounding up.
 - Lightning invoices and configured core hosted fiat checkout; QR codes and payment status.
+- Cash requests for fiat terminals with explicit confirmation by the signed-in owner.
 - Core on-chain wallets, fresh checkout addresses, Bitcoin QR codes, received amounts and confirmation checks.
 - PoS formats receipts and order slips with business details and optional print prompts after paid cashier checkouts. Printing requires the [LNbits HTML print bridge](https://github.com/lnbits/lnbits/pull/4451).
 - Recent terminal sales, paged owner sales, CSV exports of the visible page, and owner payment refresh. Receipts retain the sale-time exchange rate; paid Bitcoin sales show their current fiat value in history when rates are available.
 - Separate Lightning tip wallets and Lightning-address revenue shares, subject to core background-payment grants.
 - A separate customer display with websocket refresh hints and polling; mobile layout, fullscreen cashier mode where the browser supports it, and live core theme updates.
 
-Cash recording, hardware NFC readers, and Watchonly remain outside this port. Core wallets provide on-chain checkout.
+Hardware NFC readers and Watchonly remain outside this port. Core wallets provide on-chain checkout.
 
 ## Product photos
 
@@ -37,9 +38,13 @@ Use **Remove image** to detach a photo or import a replacement. Saving a single 
 
 ## Cash and NFC
 
-On [the tested revision](https://github.com/lnbits/lnbits/tree/1e19454393f2f3b8479ec2decd1e1ff636c20ea8), the [wallet host](https://github.com/lnbits/lnbits/blob/1e19454393f2f3b8479ec2decd1e1ff636c20ea8/lnbits/core/wasm_ext/api/host.py) creates provider-backed fiat invoices. The runtime method and permission lists expose no cash settlement operation bound to a sale and authorized cashier. Calling another extension requires an authenticated user and cannot settle a core invoice. A shared terminal link alone cannot authorize settlement.
+Approve `wallet.cash_settlement` when upgrading. Existing terminals keep cash off. In **Payment methods**, enable cash and select your fiat wallet in the terminal currency. A hosted card provider is optional. Cash includes tax and tips, with no Lightning payouts or Orderdesk import. Amounts must be exactly representable at core's three-decimal fiat precision.
 
-The [parent bridge](https://github.com/lnbits/lnbits/blob/1e19454393f2f3b8479ec2decd1e1ff636c20ea8/lnbits/static/js/wasm-extension-component.js) has no NFC action that redeems a withdrawal directly into the verified invoice while withholding the credential from the extension. Payment events, scheduled jobs and socket messages provide neither device access nor cashier identity. Checking `extension_api_contract()["methods"]` for `cash` and `nfc` returned no matches. Neither control is enabled.
+Staff choose **Cash** to request payment. The owner opens **All sales → Review cash** and checks the reference against the cashier screen, the amount, items and receiving wallet. Choose **Record cash** only after collecting the money. **Reject request** closes an unpaid request. Shared links can never record or reject cash. [Core's wallet host](https://github.com/lnbits/lnbits/blob/4b32abc8d08782eddfd8f204afac73784259c6c6/lnbits/core/wasm_ext/api/host.py) accepts `wallet.record_cash_payment` only from a direct authenticated POST with the permission and an owned fiat wallet.
+
+PoS saves the request as **review** before calling the ledger. The current exchange rate must value the total at one satoshi or more. PoS checks the receipt and refreshes the payment in the wallet to verify a positive credit before marking it paid. If the call stops or returns an uncertain result, compare the wallet history with the full memo `PoS cash <sale ID>`, amount and time. Reconcile the till manually before accepting any more money for this sale. PoS cannot automatically resolve or resubmit an interrupted cash entry because core does not offer an idempotency key for this operation. Reject obsolete pending requests if the terminal links or wallet have changed.
+
+The [parent bridge](https://github.com/lnbits/lnbits/blob/4b32abc8d08782eddfd8f204afac73784259c6c6/lnbits/static/js/wasm-extension-component.js) has no NFC action that redeems a withdrawal directly into the verified invoice while withholding the credential from the extension. Payment events, scheduled jobs and socket messages provide neither device access nor cashier identity. The WASM contract has no NFC method on this revision. PoS leaves NFC disabled so withdrawal credentials stay outside the extension.
 
 ## Staff terminals and ATM
 
@@ -133,7 +138,7 @@ POS_PEERS_PATH=/path/to/peers LNBITS_CORE_PATH=/path/to/lnbits make test-merchan
 make package
 ```
 
-`test-host` executes the compiled component against core's actual host imports. It checks real on-chain address allocation, bound tokens, retries, partial/confirmed payments, stale scans and owner isolation using temporary wallets and synthetic scan data. It also checks core's query-parameter conversion for payment status. `package` creates `dist/pos-0.5.0.zip` with only the runtime files. Core must install this release ZIP, not a GitHub source ZIP: source includes a Python test helper, which is deliberately excluded from the WASM release. Reactivate the extension (or restart the development server) after rebuilding so core warms the new component before serving requests.
+`test-host` executes the compiled component against core's actual host imports. It checks real on-chain address allocation, bound tokens, retries, partial/confirmed payments, stale scans and owner isolation using temporary wallets and synthetic scan data. It also checks core's query-parameter conversion for payment status. `package` creates `dist/pos-0.6.0.zip` with only the runtime files. Core must install this release ZIP, not a GitHub source ZIP: source includes a Python test helper, which is deliberately excluded from the WASM release. Reactivate the extension (or restart the development server) after rebuilding so core warms the new component before serving requests.
 
 `test-ui` executes core's real Vue and Quasar scripts in entrypoint order with small browser stubs. It catches startup failures such as loading Quasar before `document.body` exists, and checks dark/light mode with origin storage unavailable. It does not replace visual browser checks.
 
