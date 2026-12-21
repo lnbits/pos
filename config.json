@@ -3,7 +3,7 @@
   "name": "PoS",
   "tile": "/pos/static/assets/icon.png",
   "short_description": "Your Bitcoin counter. Products, tips, Lightning and on-chain checkout, powered by LNbits.",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "min_lnbits_version": "1.8.0-rc1",
   "extension_type": "wasm",
   "wasm": {
@@ -168,6 +168,16 @@
       },
       {
         "name": "approve-tab",
+        "visibility": "authenticated",
+        "sync": true
+      },
+      {
+        "name": "import-image",
+        "visibility": "authenticated",
+        "sync": true
+      },
+      {
+        "name": "delete-image",
         "visibility": "authenticated",
         "sync": true
       }
@@ -470,6 +480,18 @@
       "path": "/approve-tab",
       "export": "approve-tab",
       "auth": "user"
+    },
+    {
+      "method": "POST",
+      "path": "/images/import",
+      "export": "import-image",
+      "auth": "user"
+    },
+    {
+      "method": "POST",
+      "path": "/images/delete",
+      "export": "delete-image",
+      "auth": "user"
     }
   ],
   "permissions": [
@@ -581,6 +603,15 @@
           ]
         }
       ]
+    },
+    {
+      "id": "assets",
+      "description": "Publish product photos and display thumbnails. Delete unused PoS images on request."
+    },
+    {
+      "id": "http.request",
+      "description": "Fetch product photos only from administrator-approved HTTPS origins.",
+      "policies": []
     }
   ]
 }

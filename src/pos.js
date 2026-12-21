@@ -1,3 +1,4 @@
+import {importImage,deleteImage,checkImages} from './images.js';
 import {atm} from './atm.js';
 import {merchants} from './merchants.js';
 import {InputError, object, identifier, integer, normalizeTerminal, calculateSale, publicTerminal, digits, percent, proportion, fail} from './domain.js';
@@ -97,6 +98,8 @@ export function createPos(host) {
       return {name:settings.name+(row.role==='display'?' display':' PoS'),short_name:'PoS',
         theme_color:'#125a82',icons:[192,512].map(size=>({src:'/ext-assets/pos/assets/icon-'+size+'.png',sizes:size+'x'+size}))};
     },
+    importImage:input=>importImage(host,input),
+    deleteImage:input=>deleteImage(host,input),
     metadata() {
       return {wallets:host.wallets(),currencies:['sat',...host.currencies()],providers:host.providers()};
     },
@@ -120,6 +123,7 @@ export function createPos(host) {
       }
       if (!previous && db.list('terminals',{},0,0).total >= 50) fail('Terminal limit reached.');
       const settings=normalizeTerminal(input,host.currencies(),host.wallets());
+      checkImages(host,settings.products,previous ? payload(previous).products : []);
       settings.tabs_enabled=input.tabs_enabled===true;
       if(input.stock){
         if(!Array.isArray(input.stock.ids)||input.stock.ids.length>100)fail('Invalid inventory.');

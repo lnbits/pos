@@ -25,7 +25,21 @@ The declared minimum version is 1.8.0-rc1. Earlier builds with that version numb
 - Separate Lightning tip wallets and Lightning-address revenue shares, subject to core background-payment grants.
 - A separate customer display with websocket refresh hints and polling; mobile layout, fullscreen cashier mode where the browser supports it, and live core theme updates.
 
-Cash recording, hardware NFC readers, remote image downloads and Watchonly remain outside this port. Core wallets provide on-chain checkout.
+Cash recording, hardware NFC readers, and Watchonly remain outside this port. Core wallets provide on-chain checkout.
+
+## Product photos
+
+Approve **Assets** and **Connect to external websites**. Add individual HTTPS origins in extension permissions. No origins are requested by default. In **Items**, open a product, paste an HTTPS URL, choose **Import public image**, check the preview and save. JSON product imports accept approved URLs in the `image` field after confirmation. The browser never connects to the image host. A missing image shows a placeholder.
+
+Core checks the destination, response limit, image content, account quota and thumbnail. The extension requires a complete PNG or JPEG of at most 256 KiB with a matching content type and usable native thumbnail. Each successful import immediately publishes a copy in LNbits Assets, including any embedded metadata. Use images intended for public display. Cancelling an edit, interrupting a batch or failing to save can leave unused images. Review these under Account → Assets.
+
+Use **Remove image** to detach a photo or import a replacement. Saving a single removal offers optional deletion. PoS checks every saved terminal, including disabled ones, before deleting. Bulk removals leave photos in Assets. Existing embedded images and terminal records need no migration.
+
+## Cash and NFC
+
+On [the tested revision](https://github.com/lnbits/lnbits/tree/1e19454393f2f3b8479ec2decd1e1ff636c20ea8), the [wallet host](https://github.com/lnbits/lnbits/blob/1e19454393f2f3b8479ec2decd1e1ff636c20ea8/lnbits/core/wasm_ext/api/host.py) creates provider-backed fiat invoices. The runtime method and permission lists expose no cash settlement operation bound to a sale and authorized cashier. Calling another extension requires an authenticated user and cannot settle a core invoice. A shared terminal link alone cannot authorize settlement.
+
+The [parent bridge](https://github.com/lnbits/lnbits/blob/1e19454393f2f3b8479ec2decd1e1ff636c20ea8/lnbits/static/js/wasm-extension-component.js) has no NFC action that redeems a withdrawal directly into the verified invoice while withholding the credential from the extension. Payment events, scheduled jobs and socket messages provide neither device access nor cashier identity. Checking `extension_api_contract()["methods"]` for `cash` and `nfc` returned no matches. Neither control is enabled.
 
 ## Staff terminals and ATM
 
@@ -86,7 +100,7 @@ All exports use core's per-owner `sync` lock. This lock is process-local: run on
 - One new checkout per terminal every two seconds; at most 100 open checkouts. Refresh pending sales from the owner screen when necessary.
 - Six held carts, subject to core's device-storage quota. Held carts are not paid receipts. Core storage can expire or be cleared.
 - Checkout recovery is per browser tab and staff link. Starting a separate sale is an explicit cashier choice; an earlier invoice may still be payable.
-- PNG/JPEG/WebP data images only, at most 8 KB each and within the total catalog limit. External images are rejected.
+- Small embedded PNG/JPEG/WebP data images remain limited to 8 KB each within the total catalog limit. Imported photos use asset IDs.
 - Historical reports retain their sale-time settings. CSV export covers the displayed page of 50 sales.
 
 ## Development and checks
@@ -119,13 +133,13 @@ POS_PEERS_PATH=/path/to/peers LNBITS_CORE_PATH=/path/to/lnbits make test-merchan
 make package
 ```
 
-`test-host` executes the compiled component against core's actual host imports. It checks real on-chain address allocation, bound tokens, retries, partial/confirmed payments, stale scans and owner isolation using temporary wallets and synthetic scan data. It also checks core's query-parameter conversion for payment status. `package` creates `dist/pos-0.4.0.zip` with only the runtime files. Core must install this release ZIP, not a GitHub source ZIP: source includes a Python test helper, which is deliberately excluded from the WASM release. Reactivate the extension (or restart the development server) after rebuilding so core warms the new component before serving requests.
+`test-host` executes the compiled component against core's actual host imports. It checks real on-chain address allocation, bound tokens, retries, partial/confirmed payments, stale scans and owner isolation using temporary wallets and synthetic scan data. It also checks core's query-parameter conversion for payment status. `package` creates `dist/pos-0.5.0.zip` with only the runtime files. Core must install this release ZIP, not a GitHub source ZIP: source includes a Python test helper, which is deliberately excluded from the WASM release. Reactivate the extension (or restart the development server) after rebuilding so core warms the new component before serving requests.
 
 `test-ui` executes core's real Vue and Quasar scripts in entrypoint order with small browser stubs. It catches startup failures such as loading Quasar before `document.body` exists, and checks dark/light mode with origin storage unavailable. It does not replace visual browser checks.
 
 `test-merchants` needs the compiled `stockmanager`, `orderdesk` and `opentabs` repositories under `POS_PEERS_PATH`. It upgrades an existing PoS database, checks account tokens and permissions, and settles a sale and concurrent withdrawal with FakeWallet in disposable SQLite. Only the fiat accounting rate is stubbed.
 
-GitHub Actions runs `make check` on pull requests and pushes to `main`, then builds with Node.js 24 and `npm ci`, checks that committed browser assets are current, and packages the extension. It runs `make test-ui` and tests the extracted ZIP with `make test-host test-merchants`. Core and the three peer commits are pinned in `.github/workflows/ci.yml`. Core uses Python 3.12 and its locked runtime dependencies. The tested ZIP and SHA-256 checksum are kept as workflow artifacts for 14 days.
+GitHub Actions runs `make check` on pull requests and pushes to `main`, then builds with Node.js 24 and `npm ci`, checks that committed browser assets are current, and packages the extension. It runs `make test-ui` and tests the extracted ZIP with `make test-host test-merchants`. The upgrade check installs the SHA-256-pinned v0.4.0 archive, preserves an existing item and tests image import against a simulated HTTPS transport with desktop and mobile Chromium. Core and the three peer commits are pinned in `.github/workflows/ci.yml`. Core uses Python 3.12 and its locked runtime dependencies. The tested ZIP and SHA-256 checksum are kept as workflow artifacts for 14 days.
 
 Pushing a stable `vX.Y.Z` tag runs the same checks and publishes that tested ZIP and checksum as GitHub release assets. The tag, extension manifest, npm package and lockfile versions must agree. Pull requests have read-only repository permissions; only the stable release and preview jobs can publish. Release publishing uses the built-in GitHub token. The workflow can also be run manually for checks.
 
@@ -133,7 +147,7 @@ Development prereleases use **Run workflow** on main with **Publish verified dev
 
 After stable publication, the workflow opens a PR in `lnbits/lnbits-extensions-wasm` using the shared `EXT_GITHUB` secret. That token needs permission to push a registry branch and create a PR. The entry points to the published runtime ZIP, with its verified SHA-256 hash, rather than the source archive. The registry's WASM validator checks the package before the entry is changed. Rerunning a failed registry job reuses the version's branch and open PR; it rejects replacing a newer PoS release. Registry PRs still need maintainer review and merge.
 
-`make check` runs 86 tests covering the source and UI helpers, including PIN tampering and replay, lockouts, voucher and payment integrity, and retry handling for merchant calls.
+`make check` runs unit tests covering the source and UI helpers, including PIN tampering and replay, lockouts, voucher and payment integrity, and retry handling for merchant calls.
 
 Before production use, finish a manual browser check through the real core wrapper, including desktop/mobile checkout, display updates and print/CSV/payment-permission dialogs. Live Bitcoin transactions, hosted fiat and external revenue payouts have not been exercised with live providers.
 
