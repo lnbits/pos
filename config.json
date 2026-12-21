@@ -4,7 +4,7 @@
   "tile": "/pos/static/assets/icon.png",
   "short_description": "Your Bitcoin counter. Products, tips, Lightning and on-chain checkout, powered by LNbits.",
   "version": "0.3.1",
-  "min_lnbits_version": "1.7.1",
+  "min_lnbits_version": "1.8.0-rc1",
   "extension_type": "wasm",
   "wasm": {
     "module": "wasm/pos.wasm",
@@ -95,6 +95,81 @@
         "name": "record-payment",
         "visibility": "event",
         "sync": true
+      },
+      {
+        "name": "manifest",
+        "visibility": "public",
+        "sync": true
+      },
+      {
+        "name": "configure-atm",
+        "visibility": "authenticated",
+        "sync": true
+      },
+      {
+        "name": "atm-challenge",
+        "visibility": "public",
+        "sync": true
+      },
+      {
+        "name": "issue-atm",
+        "visibility": "public",
+        "sync": true
+      },
+      {
+        "name": "atm-status",
+        "visibility": "public",
+        "sync": true
+      },
+      {
+        "name": "atm-history",
+        "visibility": "authenticated",
+        "sync": true
+      },
+      {
+        "name": "offer",
+        "visibility": "public",
+        "sync": true
+      },
+      {
+        "name": "redeem",
+        "visibility": "public",
+        "sync": true
+      },
+      {
+        "name": "inventories",
+        "visibility": "authenticated",
+        "sync": true
+      },
+      {
+        "name": "catalog",
+        "visibility": "authenticated",
+        "sync": true
+      },
+      {
+        "name": "apply-stock",
+        "visibility": "authenticated",
+        "sync": true
+      },
+      {
+        "name": "request-tab",
+        "visibility": "public",
+        "sync": true
+      },
+      {
+        "name": "requests",
+        "visibility": "authenticated",
+        "sync": true
+      },
+      {
+        "name": "tabs",
+        "visibility": "authenticated",
+        "sync": true
+      },
+      {
+        "name": "approve-tab",
+        "visibility": "authenticated",
+        "sync": true
       }
     ]
   },
@@ -113,7 +188,8 @@
       "auth": "public",
       "path_params": {
         "link": "link"
-      }
+      },
+      "web_manifest": "/manifest/{link}"
     }
   ],
   "api_routes": [
@@ -134,7 +210,9 @@
       "path": "/terminals/{id}",
       "export": "terminal-settings",
       "auth": "user",
-      "path_params": {"id": "id"}
+      "path_params": {
+        "id": "id"
+      }
     },
     {
       "method": "POST",
@@ -159,7 +237,9 @@
       "path": "/sales/{checkout_id}",
       "export": "sale-receipt",
       "auth": "user",
-      "path_params": {"checkout_id": "checkoutId"}
+      "path_params": {
+        "checkout_id": "checkoutId"
+      }
     },
     {
       "method": "GET",
@@ -172,8 +252,13 @@
       "path": "/terminal/{link}/history-rate",
       "export": "history-rate",
       "auth": "public",
-      "path_params": {"link": "link"},
-      "ownerContext": {"table": "links", "idParam": "link"}
+      "path_params": {
+        "link": "link"
+      },
+      "ownerContext": {
+        "table": "links",
+        "idParam": "link"
+      }
     },
     {
       "method": "POST",
@@ -244,6 +329,147 @@
         "table": "links",
         "idParam": "link"
       }
+    },
+    {
+      "method": "GET",
+      "path": "/manifest/{link}",
+      "export": "manifest",
+      "auth": "public",
+      "path_params": {
+        "link": "link"
+      },
+      "ownerContext": {
+        "table": "links",
+        "idParam": "link"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/atm",
+      "export": "configure-atm",
+      "auth": "user"
+    },
+    {
+      "method": "POST",
+      "path": "/terminal/{link}/atm-challenge",
+      "export": "atm-challenge",
+      "auth": "public",
+      "path_params": {
+        "link": "link"
+      },
+      "ownerContext": {
+        "table": "links",
+        "idParam": "link"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/terminal/{link}/atm",
+      "export": "issue-atm",
+      "auth": "public",
+      "path_params": {
+        "link": "link"
+      },
+      "ownerContext": {
+        "table": "links",
+        "idParam": "link"
+      }
+    },
+    {
+      "method": "GET",
+      "path": "/terminal/{link}/atm-status",
+      "export": "atm-status",
+      "auth": "public",
+      "path_params": {
+        "link": "link"
+      },
+      "ownerContext": {
+        "table": "links",
+        "idParam": "link"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/atm/history",
+      "export": "atm-history",
+      "auth": "user"
+    },
+    {
+      "method": "GET",
+      "path": "/withdraw/{id}",
+      "export": "offer",
+      "auth": "public",
+      "path_params": {
+        "id": "id"
+      },
+      "ownerContext": {
+        "table": "vouchers",
+        "idParam": "id"
+      },
+      "response_mode": "http"
+    },
+    {
+      "method": "GET",
+      "path": "/redeem/{id}",
+      "export": "redeem",
+      "auth": "public",
+      "path_params": {
+        "id": "id"
+      },
+      "ownerContext": {
+        "table": "vouchers",
+        "idParam": "id"
+      },
+      "response_mode": "http"
+    },
+    {
+      "method": "GET",
+      "path": "/inventories",
+      "export": "inventories",
+      "auth": "user"
+    },
+    {
+      "method": "POST",
+      "path": "/catalog",
+      "export": "catalog",
+      "auth": "user"
+    },
+    {
+      "method": "POST",
+      "path": "/stock",
+      "export": "apply-stock",
+      "auth": "user"
+    },
+    {
+      "method": "POST",
+      "path": "/terminal/{link}/request-tab",
+      "export": "request-tab",
+      "auth": "public",
+      "path_params": {
+        "link": "link"
+      },
+      "ownerContext": {
+        "table": "links",
+        "idParam": "link"
+      }
+    },
+    {
+      "method": "POST",
+      "path": "/tab-requests",
+      "export": "requests",
+      "auth": "user"
+    },
+    {
+      "method": "GET",
+      "path": "/tabs",
+      "export": "tabs",
+      "auth": "user"
+    },
+    {
+      "method": "POST",
+      "path": "/approve-tab",
+      "export": "approve-tab",
+      "auth": "user"
     }
   ],
   "permissions": [
@@ -254,6 +480,10 @@
     {
       "id": "ext.storage.write",
       "description": "Save terminals, checkout receipts and payment attempts."
+    },
+    {
+      "id": "ext.storage.transaction",
+      "description": "Atomically authorize and reserve ATM withdrawals and merchant actions."
     },
     {
       "id": "wallet.list",
@@ -309,7 +539,7 @@
     },
     {
       "id": "wallet.pay_invoice_background",
-      "description": "Send configured Lightning tips and revenue shares only after verified payment; separate owner wallet approval required."
+      "description": "Send verified revenue shares and PIN-authorized ATM withdrawals with separate wallet approval."
     },
     {
       "id": "utils.basic",
@@ -331,6 +561,26 @@
     {
       "id": "ui.storage.local",
       "description": "Save held carts and terminal preferences on this device."
+    },
+    {
+      "id": "extension.api.request",
+      "description": "Allow the owner to import items, deduct paid sales and approve tab charges.",
+      "policies": [
+        {
+          "id": "stockmanager",
+          "access": [
+            "read",
+            "write"
+          ]
+        },
+        {
+          "id": "opentabs",
+          "access": [
+            "read",
+            "write"
+          ]
+        }
+      ]
     }
   ]
 }

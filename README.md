@@ -6,11 +6,11 @@
 
 **Development status:** the WASM component and browser assets build successfully. Source tests and compiled-component checks pass against the core commit below. Manual visual checks remain pending. Treat this as a development release.
 
-The on-chain host calls are checked against local core commit `a8aee7649`, including real address allocation and owner isolation. Visual browser checks remain pending approval to open a disposable demo account.
+The current CI baseline is [LNbits dev 65ac92cb](https://github.com/lnbits/lnbits/commit/65ac92cb83845e841560c122f2f4f53720c8f9ae). Use this revision or newer with public web manifests, authenticated WASM calls and the background-payment destination checks.
 
 The owner screen follows TPoS's terminal table, expandable Items table and settings sections. The cashier uses the same four-column keypad with implicit decimal entry, product grid/list, right-hand cart, options menu and tip flow. PoS keeps its own name and logo and uses core's theme. Only supported payment methods are shown.
 
-PoS 0.3.1 requires core's `reserve_address_public` host API and extended wallet summaries, available at `lnbits/lnbits` commit `a8aee7649db24aaba93892652bfbbef8cb7a28c7` on `feat/wasm-onchain-checkouts`. Older core builds cannot load this component, even with on-chain payments disabled. TPoS behavior was reviewed at `80e0290fc3939d936674ded918407c5feb056727`. A version number alone does not guarantee that a core build has these WASM APIs.
+The declared minimum version is 1.8.0-rc1. Earlier builds with that version number may lack the host features above.
 
 ## Included features
 
@@ -25,7 +25,27 @@ PoS 0.3.1 requires core's `reserve_address_public` host API and extended wallet 
 - Separate Lightning tip wallets and Lightning-address revenue shares, subject to core background-payment grants.
 - A separate customer display with websocket refresh hints and polling; mobile layout, fullscreen cashier mode where the browser supports it, and live core theme updates.
 
-Excluded from this port: Watchonly, cash recording, NFC/card-reader hardware, ATM/password flows, Inventory/Orders/Tabs integrations, remote image downloads and PWA installation. These need capabilities beyond the supported flow used here. Hosted fiat and on-chain tips stay in their respective receiving wallets.
+Cash recording, hardware NFC readers, remote image downloads and Watchonly remain outside this port. Core wallets provide on-chain checkout.
+
+## Staff terminals and ATM
+
+Open a staff or display link over HTTPS and use the browser’s install or Add to Home Screen command. Each link gets its own scoped manifest. Treat the installed app as a private credential. Rotating links revokes access through the old URL.
+
+Under **More actions → ATM & withdrawals**, choose a unique random 8–12 digit PIN, a per-code limit, a total budget in sats and a 60–86400 second cooldown. Both limits are capped at 100 million sats. Select **Payment permission** and grant the smallest necessary limit. External payments require the external destination policy. Use a dedicated low-balance wallet. The budget counts payouts and excludes routing fees.
+
+At the terminal select **ATM**, enter sats and the PIN, then show the one-use LNURL QR only to the intended recipient. A new code invalidates the previous one. Codes expire in three minutes. Five failed PIN attempts lock the terminal ATM for fifteen minutes. Changing the wallet, disabling the terminal or rotating its link requires fresh ATM setup.
+
+WebCrypto derives a credential in the browser with PBKDF2-SHA256 (600,000 iterations) scoped to the cashier link. Only owner setup sends this credential. PoS stores a salted SHA-256 digest in private storage and uses it to check a cashier HMAC over the operation, link, amount and a 90-second single-use nonce. Protect the digest and setup credential like passwords. Exclude request bodies, secret links and query strings from audit, proxy and application logs. Use HTTPS.
+
+PoS uses `ext.storage.transaction` to commit a voucher claim, charge the budget and reserve the invoice hash before dispatch. The cooldown applies at issue and again at redemption. A pending, lost or inconsistent payment response leaves the claim in review and blocks new codes. Check **ATM & withdrawals**, reconcile the hash with wallet history, then configure a fresh PIN and remaining budget. Never reset a budget or issue a replacement until the owner knows the result.
+
+## Merchant integrations
+
+These are owner-authorized actions. Grant read/write access to the installed WASM targets under **extension.api.request**. The public cashier cannot call another extension with an owner token.
+
+- **Stock Manager**. In the expanded catalog, choose **Import/Export → Import from Stock Manager**. Select a matching-currency inventory of at most 100 products. Confirm replacement and review the imported snapshot. From a paid receipt, select **Sync stock** to deduct linked item quantities. Retries reuse per-receipt batch keys. Stock Manager floors available quantities at zero and omits unchanged or untracked items. This action does not reserve stock before checkout.
+- **OpenTabs**. Enable requests under Checkout. The staff menu sends a cart to **Review tab requests**. The owner selects a matching customer tab and approves the charge or discards the request. A charge records debt and never marks a Lightning sale paid. If a response is lost, check the ledger and retry only the same request and tab.
+- **Orderdesk**. Reconcile a paid receipt under **Sales & receipts**, then open **Orderdesk** and confirm the import. Requires the Orderdesk POS import route and read access from Orderdesk to POS. Orderdesk reads the owner-only receipt directly. The public receipt excludes wallet IDs and private status tokens.
 
 In keypad view, use digits, Backspace, `+`, Enter, and `C`/Escape for the matching keypad actions. Shortcuts are inactive in fields, dialogs and active checkouts; Enter on a focused button keeps that button's action. Fullscreen is in the PoS options menu. Enable **Prompt to print after payment** under the terminal's Receipts settings to offer receipt/order printing after payment; repeated status polls, receipt history and customer displays do not open extra prompts. Core still asks before printing.
 
@@ -73,11 +93,12 @@ All exports use core's per-owner `sync` lock. This lock is process-local: run on
 
 Work in `<LNbits data folder>/wasm_extensions/pos`. All business logic is in `src/`; `ui/` contains the sandbox UI; `storage/` contains the new schema and JSON migration; `wasm/lnbits-extension.wit` declares the existing host imports. No core changes are required.
 
-Dependencies are pinned in `package.json` and `package-lock.json`: Vue, QRCode, esbuild, Vue's SFC compiler, Jco and ComponentizeJS. The build precompiles Vue templates, bundles local assets and compiles the JavaScript guest into a WASM component. The UI loads core’s Vue, Quasar, Material Icons and LNbits CSS through the allowed asset proxy. It uses standard Quasar controls and follows core’s theme name, colors, dark mode and gradient setting; extension CSS only handles layout. It does not need runtime template evaluation or a CDN. Use Node.js 24.
+Dependencies are pinned in `package.json` and `package-lock.json`: Vue, QRCode, Noble Hashes, Scure Base, esbuild, Vue's SFC compiler, Jco and ComponentizeJS. The build precompiles Vue templates, bundles local assets and compiles the JavaScript guest into a WASM component. The UI loads core’s Vue, Quasar, Material Icons and LNbits CSS through the allowed asset proxy. It uses standard Quasar controls and follows core’s theme name, colors, dark mode and gradient setting; extension CSS only handles layout. It does not need runtime template evaluation or a CDN. Use Node.js 24.
 
-With a recent Node.js installed, source tests need no npm dependencies:
+Install the locked dependencies before running source tests.
 
 ```sh
+npm ci
 make check
 ```
 
@@ -94,6 +115,7 @@ npm ci
 make build
 LNBITS_CORE_PATH=/path/to/lnbits make test-ui
 LNBITS_CORE_PATH=/path/to/lnbits make test-host PYTHON=/path/to/lnbits/.venv/bin/python
+POS_PEERS_PATH=/path/to/peers LNBITS_CORE_PATH=/path/to/lnbits make test-merchants PYTHON=/path/to/lnbits/.venv/bin/python
 make package
 ```
 
@@ -101,13 +123,15 @@ make package
 
 `test-ui` executes core's real Vue and Quasar scripts in entrypoint order with small browser stubs. It catches startup failures such as loading Quasar before `document.body` exists, and checks dark/light mode with origin storage unavailable. It does not replace visual browser checks.
 
-GitHub Actions runs `make check` on pull requests and pushes to `main`, then builds with Node.js 24 and `npm ci`, checks that committed browser assets are current, and packages the extension. It runs `make test-ui` and tests the extracted ZIP with `make test-host` against core commit `4cfe9e6e471e71a3087b74d1c776b74054b4822a`, which includes the required public on-chain reservation API and bigint status bindings. Core uses Python 3.12 and its locked runtime dependencies. These checks use temporary databases and mocked payments. The tested ZIP and SHA-256 checksum are kept as workflow artifacts for 14 days. Update the pinned core commit in `.github/workflows/ci.yml` when changing host API requirements.
+`test-merchants` needs the compiled `stockmanager`, `orderdesk` and `opentabs` repositories under `POS_PEERS_PATH`. It upgrades an existing PoS database, checks account tokens and permissions, and settles a sale and concurrent withdrawal with FakeWallet in disposable SQLite. Only the fiat accounting rate is stubbed.
+
+GitHub Actions runs `make check` on pull requests and pushes to `main`, then builds with Node.js 24 and `npm ci`, checks that committed browser assets are current, and packages the extension. It runs `make test-ui` and tests the extracted ZIP with `make test-host test-merchants`. Core and the three peer commits are pinned in `.github/workflows/ci.yml`. Core uses Python 3.12 and its locked runtime dependencies. The tested ZIP and SHA-256 checksum are kept as workflow artifacts for 14 days.
 
 Pushing a stable `vX.Y.Z` tag runs the same checks and publishes that tested ZIP and checksum as GitHub release assets. The tag, extension manifest, npm package and lockfile versions must agree. Pull requests have read-only repository permissions; only the tagged release job can publish. Release publishing uses the built-in GitHub token. The workflow can also be run manually for checks.
 
 After publishing, the workflow opens a PR in `lnbits/lnbits-extensions-wasm` using the shared `EXT_GITHUB` secret. That token needs permission to push a registry branch and create a PR. The entry points to the published runtime ZIP, with its verified SHA-256 hash, rather than the source archive. The registry's WASM validator checks the package before the entry is changed. Rerunning a failed registry job reuses the version's branch and open PR; it rejects replacing a newer PoS release. Registry PRs still need maintainer review and merge.
 
-Verified: `make check` (70 tests), `make package`, `make test-ui` and `make test-host`; real core on-chain allocation, token checks, confirmation rules and allocation failures are exercised with temporary wallets and synthetic scan data. HTTP checks cover the local owner page, metadata and terminal list, with served UI assets matching the build. Earlier HTTP checks also covered anonymous Lightning checkout, retry reuse, customer-display data and paid status. No real-money payments were used. The production dependency audit is clean; the full audit reports a moderate minimatch issue in Jco's development-only dependency chain.
+`make check` runs 86 tests covering the source and UI helpers, including PIN tampering and replay, lockouts, voucher and payment integrity, and retry handling for merchant calls.
 
 Before production use, finish a manual browser check through the real core wrapper, including desktop/mobile checkout, display updates and print/CSV/payment-permission dialogs. Live Bitcoin transactions, hosted fiat and external revenue payouts have not been exercised with live providers.
 

@@ -1,3 +1,5 @@
+import {atm} from './atm.js';
+import {merchants} from './merchants.js';
 import {InputError, object, identifier, integer, normalizeTerminal, calculateSale, publicTerminal, digits, percent, proportion, fail} from './domain.js';
 import {reserveOnchain,readOnchain,onchainView,onchainFingerprint} from './onchain.js';
 
@@ -16,7 +18,7 @@ export function createPos(host) {
     const row = db.get('links',identifier(link));
     if (!row || row.revoked || (write && row.role !== 'cashier')) fail('Terminal is unavailable.');
     const t = terminal(row.terminal_id);
-    if (!t.active || (row.role === 'display' && !payload(t).remote_enabled)) fail('Terminal is unavailable.');
+    if (!t.active || (row.role==='cashier' ? t.cashier_link!==link : row.role!=='display' || t.display_link!==link || !payload(t).remote_enabled)) fail('Terminal is unavailable.');
     return {row,t,settings:payload(t)};
   };
   const checkout = (id,terminalId) => {
@@ -35,7 +37,7 @@ export function createPos(host) {
   const summary = c => {
     const {id,status,method,created_at,sale,amount_sat,terminal_name}=view(c);
     const {currency,total_minor,tax_minor,tip_minor,exchange_rate}=sale;
-    return {id,status,method,created_at,amount_sat,terminal_name,sale:{currency,total_minor,tax_minor,tip_minor,exchange_rate}};
+    return {id,status,method,created_at,amount_sat,terminal_name,has_stock:!!payload(c).stock,sale:{currency,total_minor,tax_minor,tip_minor,exchange_rate}};
   };
   const settle = (c,sendShares=true) => {
     if (c.method==='onchain') {
@@ -86,14 +88,22 @@ export function createPos(host) {
       c.payouts_json=JSON.stringify(states); save('checkouts',c);
     }
   };
+  const {active,...withdrawals}=atm(host,terminal,access);
   return {
+    ...withdrawals,
+    ...merchants(host,terminal,checkout,access),
+    manifest(input){
+      const {settings,row}=access(input.link);
+      return {name:settings.name+(row.role==='display'?' display':' PoS'),short_name:'PoS',
+        theme_color:'#125a82',icons:[192,512].map(size=>({src:'/ext-assets/pos/assets/icon-'+size+'.png',sizes:size+'x'+size}))};
+    },
     metadata() {
       return {wallets:host.wallets(),currencies:['sat',...host.currencies()],providers:host.providers()};
     },
     listTerminals() {
       return db.list('terminals',{},100,0).rows.map(t=>{
         const {name,currency,provider,tips_enabled,tip_wallet,revenue_address,revenue_percent,remote_enabled,wallet,products}=payload(t);
-        return {name,currency,provider,tips_enabled,tip_wallet,revenue_address,revenue_percent,remote_enabled,wallet,product_count:products.length,id:t.id,active:t.active,cashier_link:t.cashier_link,display_link:t.display_link};
+        return {atm_enabled:active(t),name,currency,provider,tips_enabled,tip_wallet,revenue_address,revenue_percent,remote_enabled,wallet,product_count:products.length,id:t.id,active:t.active,cashier_link:t.cashier_link,display_link:t.display_link};
       });
     },
     terminalSettings(input) {
@@ -110,7 +120,14 @@ export function createPos(host) {
       }
       if (!previous && db.list('terminals',{},0,0).total >= 50) fail('Terminal limit reached.');
       const settings=normalizeTerminal(input,host.currencies(),host.wallets());
+      settings.tabs_enabled=input.tabs_enabled===true;
+      if(input.stock){
+        if(!Array.isArray(input.stock.ids)||input.stock.ids.length>100)fail('Invalid inventory.');
+        const ids=input.stock.ids.map(identifier).filter(id=>settings.products.some(product=>product.id===id));
+        if(ids.length)settings.stock={inventory:identifier(input.stock.inventory),ids};
+      }
       if (settings.provider && !host.providers().includes(settings.provider)) fail('Fiat provider is unavailable.');
+      if(previous && (!previous.active || payload(previous).wallet!==settings.wallet) && db.get('atm',previous.id))db.delete('atm',previous.id);
       const id=previous?.id || host.id('pos_');
       const row={id,active:append ? previous.active : true,cashier_link:previous?.cashier_link || host.id('cash_'),display_link:previous?.display_link || host.id('display_'),last_created:previous?.last_created || 0,latest_checkout:previous?.latest_checkout || '',data_json:JSON.stringify(settings)};
       if (!previous) {
@@ -121,13 +138,16 @@ export function createPos(host) {
       return {...settings,id,active:row.active,cashier_link:row.cashier_link,display_link:row.display_link};
     },
     disableTerminal(input) {
-      const t=terminal(input.id); t.active=false; save('terminals',t); notify(t);
+      const t=terminal(input.id); if(db.get('atm',t.id))db.delete('atm',t.id);
+      t.active=false; save('terminals',t); notify(t);
       return {disabled:true};
     },
     deleteTerminal(input) {
       const t=terminal(input.id);
       // Disable first: interruption during revocation must leave every link closed.
-      t.active=false; save('terminals',t); notify(t);
+      t.active=false; save('terminals',t);
+      if(db.get('atm',t.id))db.delete('atm',t.id);
+      notify(t);
       for (const id of [t.cashier_link,t.display_link]) {
         const link=db.get('links',id); if (link) save('links',{...link,revoked:true});
       }
@@ -137,6 +157,7 @@ export function createPos(host) {
     rotateLinks(input) {
       const t=terminal(input.id);
       // Revoke first. Partial failure fails closed; the owner can retry.
+      if(db.get('atm',t.id))db.delete('atm',t.id);
       for (const id of [t.cashier_link,t.display_link]) {
         const link=db.get('links',id); if (link) save('links',{...link,revoked:true});
       }
@@ -156,7 +177,7 @@ export function createPos(host) {
         // while core is syncing; the browser polls checkout-status separately.
         latest=view(c.method==='onchain' ? {...c,onchain_status_unavailable:c.status!=='paid'} : settle(c));
       }
-      return {...publicTerminal(settings),role:row.role,channel:row.role==='display' ? t.display_link : '',latest};
+      return {...publicTerminal(settings),tabs_enabled:settings.tabs_enabled===true,atm_enabled:row.role==='cashier'&&active(t),role:row.role,channel:row.role==='display' ? t.display_link : '',latest};
     },
     createCheckout(input) {
       const {t,settings}=access(input.link,true);
@@ -185,6 +206,7 @@ export function createPos(host) {
       const tipSats=proportion(sats,sale.tip_minor,sale.total_minor);
       const data={sale:{...sale,exchange_rate:rate},fingerprint,terminal_name:settings.name,amount_sat:sats,
         ...(method==='onchain' ? {onchain_attempt:onchainAttempt} : {}),
+        stock:settings.stock && sale.items.some(item=>settings.stock.ids.includes(item.product_id)) ? settings.stock : undefined,
         business:{name:settings.business_name,address:settings.business_address,vat_id:settings.business_vat_id,only_show_sats_on_bitcoin:settings.only_show_sats_on_bitcoin},
         tip:settings.tip_wallet && settings.tip_wallet!==settings.wallet ? {wallet:settings.tip_wallet,amount:tipSats} : null,
         revenue:settings.revenue_address ? {address:settings.revenue_address,amount:proportion(sats-tipSats,percent(settings.revenue_percent),10000)} : null};
@@ -235,7 +257,8 @@ export function createPos(host) {
       return {total:page.total,rows:page.rows.map(c=>({...summary(c),payouts:JSON.parse(c.payouts_json)}))};
     },
     saleReceipt(input) {
-      return view(checkout(input.checkoutId));
+      const c=checkout(input.checkoutId);
+      return {...view(c),terminal_id:c.terminal_id,wallet_id:c.wallet,amount_msat:c.amount_msat};
     },
     reconcile(input) {
       const c=checkout(input.checkout_id,input.id ? terminal(input.id).id : undefined);

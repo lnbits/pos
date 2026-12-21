@@ -6,6 +6,11 @@ export function fixture() {
   const copy=value=>structuredClone(value);
   const host={
     db:{
+      transaction(action) {
+        const original=copy(h.rows);
+        try { return action(); }
+        catch(error) { h.rows=original;throw error; }
+      },
       get(table,id) { const r=h.rows.get(key(table,id)); return r?.owner===h.owner ? copy(r.data) : null; },
       set(table,data) {
         const k=key(table,data.id),old=h.rows.get(k);
@@ -58,7 +63,7 @@ export function fixture() {
   function pay(wallet,target,amount) {
     h.payments.push({wallet,target,amount});
     if (h.payThrows) throw Error('secret-wallet-key');
-    return {ok:true,success:!h.payPending,pending:h.payPending,paymentHash:'b'.repeat(64)};
+    return {ok:true,success:!h.payPending,pending:h.payPending,amountMsat:amount*1000,paymentHash:'b'.repeat(64)};
   }
   h.pos=createPos(host);
   h.host=host;
