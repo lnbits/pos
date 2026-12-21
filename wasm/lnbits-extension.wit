@@ -1,6 +1,8 @@
 package lnbits:extension;
 
 interface host {
+  record web-request { method: string, url: string, headers: list<tuple<string,string>>, body: option<string>, response-encoding: option<string> }
+  http-request: func(request: web-request) -> http-response;
   record http-response { status-code: u32, headers: list<tuple<string,string>>, body: string }
   record extension-request { extension-id: string, method: string, path: string, body: option<string> }
   extension-api-request: func(request: extension-request) -> http-response;
@@ -96,7 +98,23 @@ interface utils-lightning {
   validate-invoice: func(request: bolt) -> valid;
   decode-invoice: func(request: bolt) -> invoice;
 }
+interface assets {
+  record lookup { id: string }
+  record metadata { id: string, name: string, mime-type: string, size-bytes: u32, is-public: bool }
+  record image { name: string, mime-type: string, data: list<u8>, is-public: option<bool> }
+  record deleted { ok: bool }
+  record content { mime-type: string, data: list<u8> }
+  record change { id: string, name: option<string>, is-public: option<bool> }
+  get-thumbnail: func(request: lookup) -> content;
+  update: func(request: change) -> metadata;
+  get: func(request: lookup) -> metadata;
+  upload: func(request: image) -> metadata;
+  delete: func(request: lookup) -> deleted;
+}
 world pos {
+  import assets;
+  export import-image: func(request-json: string) -> string;
+  export delete-image: func(request-json: string) -> string;
   import utils-lightning;
   import host;
   import utils-currencies;

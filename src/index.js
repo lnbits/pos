@@ -1,11 +1,13 @@
 import {validateInvoice,decodeInvoice} from 'lnbits:extension/utils-lightning';
-import {storageStartTransaction,storageCommitTransaction,storageRollbackTransaction,extensionApiRequest,storageGet,storageSet,storageDelete,storageGetPaginated,createInvoicePublic,invoiceStatus,refreshPayment,createFiatInvoicePublic,listFiatProviders,listUserWallets,payInvoice,payLnurl,websocketPublish,randomId,now} from 'lnbits:extension/host';
+import {upload as uploadImage,getThumbnail,update as publishImage,get as getImage,delete as removeAsset} from 'lnbits:extension/assets';
+import {httpRequest,storageStartTransaction,storageCommitTransaction,storageRollbackTransaction,extensionApiRequest,storageGet,storageSet,storageDelete,storageGetPaginated,createInvoicePublic,invoiceStatus,refreshPayment,createFiatInvoicePublic,listFiatProviders,listUserWallets,payInvoice,payLnurl,websocketPublish,randomId,now} from 'lnbits:extension/host';
 import {listCurrencies,rate} from 'lnbits:extension/utils-currencies';
 import {reserveAddressPublic,paymentStatus} from 'lnbits:extension/onchain';
 import {createPos,invoke} from './pos.js';
 
 let txId;
 const pos=createPos({
+  httpRequest,uploadImage,getThumbnail,publishImage,getImage,deleteImage:removeAsset,
   valid:bolt11=>validateInvoice({bolt11}).valid,
   decode:bolt11=>decodeInvoice({bolt11}),
   request:extensionApiRequest,
@@ -50,6 +52,8 @@ const pos=createPos({
   publish:(itemId,data)=>websocketPublish({itemId,dataJson:JSON.stringify(data)})
 });
 
+export const importImage = json=>invoke(pos,'importImage',json);
+export const deleteImage = json=>invoke(pos,'deleteImage',json);
 export const metadata = json=>invoke(pos,'metadata',json);
 export const listTerminals = json=>invoke(pos,'listTerminals',json);
 export const terminalSettings = json=>invoke(pos,'terminalSettings',json);

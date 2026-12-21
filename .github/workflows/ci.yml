@@ -41,7 +41,7 @@ jobs:
     name: Build, package, and test with core
     needs: check
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       LNBITS_CORE_PATH: ${{ github.workspace }}/.ci/lnbits
     steps:
@@ -132,6 +132,19 @@ jobs:
         run: |
           unzip -q dist/pos-*.zip -d "$RUNNER_TEMP/pos-package"
           make test-host test-merchants PYTHON="$LNBITS_CORE_PATH/.venv/bin/python"
+
+      - name: Install Chromium for catalog tests
+        working-directory: .ci/lnbits
+        run: |
+          npm ci --ignore-scripts
+          npx playwright install --with-deps chromium
+
+      - name: Upgrade populated v0.4.0 storage in FakeWallet
+        env:
+          LNBITS_CORE_PATH: ${{ github.workspace }}/.ci/lnbits
+        run: |
+          curl --fail --location --retry 3 'https://github.com/lnbits/pos/releases/download/v0.4.0/pos-0.4.0.zip' -o "$RUNNER_TEMP/previous.zip"
+          "$LNBITS_CORE_PATH/.venv/bin/python" test/check_upgrade.py "$RUNNER_TEMP/previous.zip" dist/*.zip
 
       - name: Checksum package
         working-directory: dist

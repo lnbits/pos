@@ -8,6 +8,7 @@ check:
 	node --check src/onchain.js
 	node --check src/pos.js
 	node --check src/index.js
+	node --check src/images.js
 	node --check ui/bridge.js
 	node --check ui/keypad.js
 	node --check ui/receipt.js

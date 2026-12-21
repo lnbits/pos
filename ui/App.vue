@@ -3,6 +3,7 @@ import {ref,computed,watch,onMounted,onBeforeUnmount} from 'vue';
 import {pinProof,authorizeWithdrawal} from './pin.js';
 import {bech32} from '@scure/base';
 import QRCode from 'qrcode';
+import {productImage} from './product-image.js';
 import {createBridge} from './bridge.js';
 import {cartStorage,checkoutSession,appearanceStorage} from './storage.js';
 import {applyCoreTheme} from './theme.js';
@@ -100,6 +101,7 @@ async function approveTab(row,reject){
 const bridge=createBridge(),local=cartStorage(bridge),appearance=appearanceStorage(bridge);
 const loading=ref(true),busy=ref(false),error=ref(''),notice=ref(''),isPublic=ref(false),link=ref('');
 const terminals=ref([]),meta=ref({wallets:[],currencies:['sat'],providers:[]}),editor=ref(null);
+const ProductImage=productImage(bridge),imageUrl=ref('');
 const expanded=ref([]),catalog=ref(null),itemEditor=ref(null),showImport=ref(false);
 const terminalColumns=[{name:'actions',label:'',field:'id',align:'left'},{name:'name',label:'Name',field:'name',align:'left'},{name:'currency',label:'Currency',field:'currency',align:'left'},{name:'provider',label:'Fiat Provider',field:'provider',align:'left'},{name:'revenue_address',label:'LNaddress',field:'revenue_address',align:'left'},{name:'revenue_percent',label:'LNaddress Cut',field:'revenue_percent',align:'left'}];
 const terminal=ref(null),items=ref([]),note=ref(''),tip=ref('0'),search=ref(''),category=ref(''),view=ref('products'),keypad=ref(''),history=ref([]),showHistory=ref(false),held=ref([]),showHeld=ref(false);
@@ -147,10 +149,24 @@ async function shareTerminal(t){await run(async()=>{shareQr.value=await QRCode.t
 async function open(url){await run(()=>bridge.request('navigation.open_new_tab',{url}));}
 async function background(t){await run(()=>bridge.request('permissions.request_background_payment',{forcePrompt:true,grant:{wallet_id:t.wallet}}));}
 async function expand(t){await run(async()=>{if(expanded.value.includes(t.id)){expanded.value=[];catalog.value=null;return;}catalog.value=await bridge.api(`/terminals/${encodeURIComponent(t.id)}`);expanded.value=[t.id];});}
-function editItem(p){error.value='';itemEditor.value=p?{...clone(p),categories:productCategories(p)}:{id:crypto.randomUUID().replaceAll('-',''),title:'',description:'',categories:[],price:'',tax:null,disabled:false,image:''};}
+function editItem(p){error.value='';imageUrl.value='';itemEditor.value=p?{...clone(p),categories:productCategories(p)}:{id:crypto.randomUUID().replaceAll('-',''),title:'',description:'',categories:[],price:'',tax:null,disabled:false,image:''};}
+async function importPhoto(){
+  await run(async()=>{
+    const item=itemEditor.value;
+    const {asset_id}=await bridge.api('/images/import','POST',{url:imageUrl.value});
+    item.image='';item.asset_id=asset_id;imageUrl.value='';
+  });
+}
+function clearPhoto(){delete itemEditor.value.asset_id;itemEditor.value.image='';imageUrl.value='';}
 async function saveCatalog(products){
+  const removed=new Set(catalog.value.products.map(p=>p.asset_id).filter(Boolean));
+  for (const product of products) removed.delete(product.asset_id);
   const latest=await bridge.api(`/terminals/${encodeURIComponent(catalog.value.id)}`);
   catalog.value=await bridge.api('/terminals','POST',{...latest,products});await loadAdmin();
+  if (removed.size===1 && await ask('Items saved. Delete the removed image from LNbits Assets if no PoS still uses it? Cancel keeps the public image.')) {
+    try { await bridge.api('/images/delete','POST',{asset_id:[...removed][0]}); }
+    catch { notice.value='Items saved. The previous image remains in Assets. Check for other items using it.'; }
+  }
 }
 async function saveItem(){await run(async()=>{const rows=clone(catalog.value.products),i=rows.findIndex(p=>p.id===itemEditor.value.id);if(i<0)rows.push(clone(itemEditor.value));else rows[i]=clone(itemEditor.value);await saveCatalog(rows);itemEditor.value=null;});}
 async function deleteItems(p){if(!await ask(p?`Delete ${p.title}?`:'Delete all items from this PoS?'))return;await run(()=>saveCatalog(p?catalog.value.products.filter(row=>row.id!==p.id):[]));}
@@ -158,6 +174,12 @@ async function importProducts(){await run(async()=>{
     const raw=JSON.parse(importText.value);if(!Array.isArray(raw)||raw.length>100)throw Error('Import a JSON array of up to 100 products.');
     const rows=raw.map(p=>{if(!p||typeof p!=='object'||Array.isArray(p))throw Error('Every imported item must be a product object.');return {id:crypto.randomUUID().replaceAll('-',''),title:p.title,description:p.description||'',price:String(p.price),tax:p.tax??null,categories:productCategories(p),disabled:p.disabled===true,image:p.image||''};});
     if(!await ask(importMode.value==='append'?`Add ${rows.length} imported items to this catalog?`:`Replace this catalog with ${rows.length} imported items?`))return;
+    const remote=rows.filter(p=>/^https:\/\//i.test(p.image));
+    if (remote.length && !await ask('Fetch and publish '+remote.length+' photos in LNbits Assets? Imported photos remain public even if saving this catalog fails.')) return;
+    for (const product of remote) {
+      const photo=await bridge.api('/images/import','POST',{url:product.image});
+      product.asset_id=photo.asset_id;product.image='';
+    }
     if(importMode.value==='append'){catalog.value=await bridge.api('/terminals','POST',{id:catalog.value.id,append_products:rows});await loadAdmin();}
     else await saveCatalog(rows);
     importText.value='';showImport.value=false;
@@ -395,7 +417,7 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',handleKeypad);docume
                       </div>
                       <q-markup-table dense flat>
                         <thead><tr><th></th><th class="text-left">ID</th><th class="text-left">Title</th><th class="text-right">Price</th><th class="text-right">Tax %</th><th>Disabled</th></tr></thead>
-                        <tbody><tr v-for="(p,i) in catalog.products" :key="p.id"><td><q-btn flat dense size="xs" icon="cancel" color="pink" @click="deleteItems(p)" :disable="busy" :aria-label="'Delete '+p.title" /><q-btn flat dense size="xs" icon="edit" color="accent" @click="editItem(p)" :disable="busy" :aria-label="'Edit '+p.title" /></td><td>{{i+1}}</td><td>{{p.title}}</td><td class="text-right">{{p.price}}</td><td class="text-right">{{p.tax??catalog.tax_default}}</td><td class="text-center"><q-icon v-if="p.disabled" name="check" /></td></tr><tr v-if="!catalog.products.length"><td colspan="6" class="text-center">No items</td></tr></tbody>
+                        <tbody><tr v-for="(p,i) in catalog.products" :key="p.id"><td><q-btn flat dense size="xs" icon="cancel" color="pink" @click="deleteItems(p)" :disable="busy" :aria-label="'Delete '+p.title" /><q-btn flat dense size="xs" icon="edit" color="accent" @click="editItem(p)" :disable="busy" :aria-label="'Edit '+p.title" /></td><td>{{i+1}}</td><td><q-avatar rounded size="32px" class="q-mr-sm"><ProductImage :product="p" /></q-avatar>{{p.title}}</td><td class="text-right">{{p.price}}</td><td class="text-right">{{p.tax??catalog.tax_default}}</td><td class="text-center"><q-icon v-if="p.disabled" name="check" /></td></tr><tr v-if="!catalog.products.length"><td colspan="6" class="text-center">No items</td></tr></tbody>
                       </q-markup-table>
                     </q-td>
                   </q-tr>
@@ -432,7 +454,7 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',handleKeypad);docume
           <div v-if="categories.length" class="row q-gutter-xs q-mb-md"><q-btn v-for="c in categories" :key="c" no-caps :outline="category!==c" color="primary" :label="c" @click="category=category===c?'':c" /></div>
           <q-list v-if="listView" separator>
             <q-item v-for="p in products" :key="p.id" clickable @click="add(p)" :disable="!!cashierAttempt">
-              <q-item-section avatar><q-avatar rounded><img v-if="p.image" :src="p.image" alt=""><q-icon v-else name="sell" /></q-avatar></q-item-section>
+              <q-item-section avatar><q-avatar rounded><ProductImage :product="p" /></q-avatar></q-item-section>
               <q-item-section><q-item-label>{{p.title}}</q-item-label><q-item-label caption>{{p.price}} {{currentCurrency==='sat'?'sats':currentCurrency}} <span v-if="p.description">· {{p.description}}</span></q-item-label></q-item-section>
               <q-item-section side><div class="row items-center q-gutter-sm"><q-btn flat dense round icon="remove" @click.stop="subtract(p)" :disable="!!cashierAttempt||!quantity(p)" :aria-label="'Remove '+p.title" /><span>{{quantity(p)}}</span><q-btn flat dense round icon="add" @click.stop="add(p)" :disable="!!cashierAttempt" :aria-label="'Add '+p.title" /></div></q-item-section>
             </q-item>
@@ -440,7 +462,7 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',handleKeypad);docume
           <div v-else class="product-grid" :class="'tiles-'+tileSize">
             <q-btn v-for="p in products" :key="p.id" flat no-caps class="q-pa-none product-tile" @click="add(p)" :disable="!!cashierAttempt" :aria-label="'Add '+p.title">
               <q-card flat bordered class="full-width">
-                <div class="product-image relative-position flex flex-center"><img v-if="p.image" :src="p.image" alt=""><q-icon v-else name="sell" size="xl" color="grey" /><div class="absolute-bottom bg-dark text-white text-center q-pa-xs product-title">{{p.title}}</div></div>
+                <div class="product-image relative-position flex flex-center"><ProductImage :product="p" /><div class="absolute-bottom bg-dark text-white text-center q-pa-xs product-title">{{p.title}}</div></div>
                 <q-separator color="primary" />
                 <div class="q-pa-xs text-center">{{p.price}} {{currentCurrency==='sat'?'sats':currentCurrency}}</div>
                 <q-badge v-if="quantity(p)" floating color="primary" :label="quantity(p)" />
@@ -527,7 +549,14 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',handleKeypad);docume
       <div class="q-gutter-y-md">
         <q-input filled dense v-model="itemEditor.title" maxlength="80" label="Title *" />
         <q-input filled dense v-model="itemEditor.description" maxlength="240" label="Description" />
-        <q-input filled dense v-model="itemEditor.image" maxlength="8192" label="Image data" hint="Small PNG, JPEG or WebP data image. Remote URLs are not supported." />
+        <div class="row items-center q-gutter-sm">
+          <q-avatar rounded size="72px"><ProductImage :product="itemEditor" /></q-avatar>
+          <q-btn v-if="itemEditor.asset_id || itemEditor.image" flat label="Remove image" @click="clearPhoto" :disable="busy" />
+        </div>
+        <q-input filled dense v-model="imageUrl" maxlength="2048" label="HTTPS image URL" />
+        <div class="text-caption">Approved PNG or JPEG up to 256 KiB. Import publishes the photo in Assets immediately, even if you cancel editing.</div>
+        <q-btn outline color="primary" label="Import public image" @click="importPhoto" :disable="!imageUrl.trim() || busy" />
+        <q-input v-if="!itemEditor.asset_id" filled dense v-model="itemEditor.image" maxlength="8192" label="Image data" hint="Small PNG, JPEG or WebP data image." />
         <q-input filled dense v-model="itemEditor.price" inputmode="decimal" :label="'Price ('+catalog.currency+') *'" />
         <q-select filled dense v-model="itemEditor.categories" :options="catalogCategories" multiple use-chips use-input new-value-mode="add-unique" :max-values="10" maxlength="40" label="Categories (hit enter to add values)" />
         <q-input filled dense v-model="itemEditor.tax" type="number" min="0" max="100" step="0.01" label="Tax %" :hint="'Leave empty for default. Tax '+(catalog.tax_inclusive?'included in':'added to')+' price.'" />
@@ -591,7 +620,7 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',handleKeypad);docume
   </q-card></q-dialog>
   <q-dialog v-model="showImport" position="top" :persistent="busy"><q-card class="lnbits__dialog-card q-pa-lg">
     <h2 class="text-h6 q-mt-none">Import Items</h2><p>Import a TPoS JSON item list. Add to your catalog or replace all items.</p>
-    <p class="text-caption">Up to 100 items and 10 categories per item. Only small data images are supported. Remove remote image URLs before importing.</p>
+    <p class="text-caption">Up to 100 items and 10 categories per item. Use small data images or approved HTTPS URLs for PNG or JPEG photos up to 256 KiB each.</p>
     <label class="block q-mb-md">JSON file <input type="file" accept="application/json,.json" @change="readProductFile"></label>
     <q-input filled v-model="importText" type="textarea" rows="5" label="Items JSON" />
     <q-option-group v-model="importMode" :options="[{label:'Add to existing items',value:'append'},{label:'Replace all items',value:'replace'}]" color="primary" />
@@ -722,6 +751,7 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',handleKeypad);docume
 .tiles-240 {--pos-tile-size:240px}
 .product-tile {min-width:0;overflow:visible}
 .product-image {height:calc(var(--pos-tile-size) - 36px)}
+.product-image .material-icons {font-size:38px}
 .product-image img {width:100%;height:100%;object-fit:cover}
 .product-title {overflow-wrap:anywhere;line-height:1.2}
 .cart-item-name {min-width:0;overflow-wrap:anywhere}

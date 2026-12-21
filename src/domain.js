@@ -95,7 +95,8 @@ export function normalizeTerminal(input, currencies, wallets) {
     if (!price) fail('Product price must be positive.');
     const image = text(p.image, 'image', 8192);
     if (image && !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(image)) fail('Use a small PNG, JPEG or WebP data image.');
-    return {id, title:text(p.title,'product title',80,true), description:text(p.description,'description',240), categories:productCategories(p), price:decimal(price,currency), tax:p.tax == null || p.tax === '' ? null : percent(p.tax)/100, disabled:p.disabled === true, image};
+    if (p.asset_id!=null && (image || typeof p.asset_id!=='string' || !/^[0-9a-f]{32}$/.test(p.asset_id))) fail('Select one product image.');
+    return {id, ...(p.asset_id ? {asset_id:p.asset_id} : {}), title:text(p.title,'product title',80,true), description:text(p.description,'description',240), categories:productCategories(p), price:decimal(price,currency), tax:p.tax == null || p.tax === '' ? null : percent(p.tax)/100, disabled:p.disabled === true, image};
   });
   const result = {
     name:text(input.name,'terminal name',80,true), currency, wallet, tip_wallet:tipWallet,
