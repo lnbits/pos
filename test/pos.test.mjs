@@ -156,7 +156,7 @@ test('unexpected host errors are redacted at the export boundary',()=>{
 
 test('every public route resolves a source owner, every mutating export shares a lock',()=>{
   const c=JSON.parse(fs.readFileSync(new URL('../config.json',import.meta.url)));
-  for(const r of c.api_routes.filter(r=>r.auth==='public')) assert.deepEqual(r.ownerContext,{table:'links',idParam:'link'});
+  for(const r of c.api_routes.filter(r=>r.auth==='public')) assert.deepEqual(r.ownerContext,['offer','redeem'].includes(r.export)?{table:'vouchers',idParam:'id'}:{table:'links',idParam:'link'});
   for(const e of c.wasm.exports) assert.equal(e.sync,true);
   assert.equal(c.api_routes.some(r=>r.export==='record-payment'),false);
   for(const name of ['delete-terminal','sale-receipt','sales-rate']) {

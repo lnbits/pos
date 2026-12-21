@@ -104,6 +104,17 @@ async def check(contracts_only):
         metadata = await call("metadata", {})
         assert [w["id"] for w in metadata["wallets"]] == ["alice_wallet"]
         terminal = await call("save-terminal", {"name": "Test counter", "currency": "sat", "wallet": "alice_wallet", "remote_enabled": True, "products": [{"id": "product_coffee", "title": "Coffee", "price": "100"}]})
+        await call("configure-atm", {"id":terminal["id"], "pin":"3"*64, "limit_sat":500, "interval":300, "origin":"https://shop.example"})
+        atm = {"link":terminal["cashier_link"], "pin":"3"*64, "amount":300}
+        await call("issue-atm", {**atm, "link":terminal["display_link"]}, public, ok=False)
+        await call("issue-atm", {**atm, "pin":"1"*64}, public, ok=False)
+        code = await call("issue-atm", atm, public)
+        assert code["amount"] == 300 and code["url"].endswith("/withdraw/"+code["id"])
+        await call("issue-atm", atm, public, ok=False)
+        assert (await call("atm-status", {**atm,"id":code["id"]}, public))["status"] == "issued"
+        assert (await call("atm-history", {"id":terminal["id"]}))[0]["id"] == code["id"]
+        assert "3"*64 not in json.dumps(await call("get-terminal", {"link":terminal["cashier_link"]},public))
+        print("PASS: compiled ATM terminal binding, PIN and cooldown")
         await call("terminal-settings", {"id": terminal["id"]}, bob, ok=False)
         await call("save-terminal", {"name": "Foreign", "currency": "sat", "wallet": "alice_wallet"}, bob, ok=False)
         assert await call("list-terminals", {}, bob) == []

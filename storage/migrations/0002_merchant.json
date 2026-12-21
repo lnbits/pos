@@ -1,0 +1,123 @@
+{
+  "version": 2,
+  "operations": [
+    {
+      "op": "create_table",
+      "table": "atm",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string"
+        },
+        {
+          "name": "link",
+          "type": "string"
+        },
+        {
+          "name": "wallet",
+          "type": "string"
+        },
+        {
+          "name": "origin",
+          "type": "string"
+        },
+        {
+          "name": "salt",
+          "type": "string"
+        },
+        {
+          "name": "digest",
+          "type": "string"
+        },
+        {
+          "name": "failures",
+          "type": "integer"
+        },
+        {
+          "name": "locked_until",
+          "type": "integer"
+        },
+        {
+          "name": "limit_sat",
+          "type": "integer"
+        },
+        {
+          "name": "interval",
+          "type": "integer"
+        },
+        {
+          "name": "next_at",
+          "type": "integer"
+        },
+        {
+          "name": "voucher",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "op": "create_table",
+      "table": "vouchers",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string"
+        },
+        {
+          "name": "terminal_id",
+          "type": "string"
+        },
+        {
+          "name": "amount",
+          "type": "integer"
+        },
+        {
+          "name": "expires",
+          "type": "integer"
+        },
+        {
+          "name": "status",
+          "type": "string"
+        },
+        {
+          "name": "challenge",
+          "type": "string"
+        },
+        {
+          "name": "payment_hash",
+          "type": "string"
+        }
+      ]
+    },
+    {
+      "op": "create_table",
+      "table": "tab_requests",
+      "fields": [
+        {
+          "name": "id",
+          "type": "string"
+        },
+        {
+          "name": "terminal_id",
+          "type": "string"
+        },
+        {
+          "name": "sale_json",
+          "type": "string"
+        },
+        {
+          "name": "status",
+          "type": "string"
+        },
+        {
+          "name": "tab",
+          "type": "string"
+        },
+        {
+          "name": "created_at",
+          "type": "integer"
+        }
+      ]
+    }
+  ]
+}

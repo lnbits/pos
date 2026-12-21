@@ -9,6 +9,8 @@
     "package": "node scripts/package.mjs"
   },
   "dependencies": {
+    "@noble/hashes": "1.8.0",
+    "@scure/base": "1.2.6",
     "qrcode": "1.5.4",
     "vue": "3.5.46"
   },

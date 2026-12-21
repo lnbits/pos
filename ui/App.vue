@@ -1,5 +1,7 @@
 <script setup>
 import {ref,computed,watch,onMounted,onBeforeUnmount} from 'vue';
+import {pinProof} from './pin.js';
+import {bech32} from '@scure/base';
 import QRCode from 'qrcode';
 import {createBridge} from './bridge.js';
 import {cartStorage,checkoutSession,appearanceStorage} from './storage.js';
@@ -8,6 +10,84 @@ import {calculateSale,decimal,minor,productCategories} from '../src/domain.js';
 import {keypadAmount,keypadShortcut} from './keypad.js';
 import {createCheckoutCompletion,receiptRate,currentFiatValue,receiptHtml} from './receipt.js';
 
+const atmForm=ref(null),withdraw=ref(null),stockForm=ref(null),tabReview=ref(null);
+const orderUrl=id=>new URL('/ext/orderdesk/import/'+encodeURIComponent(id),location.href).href;
+async function setupAtm(t){
+  await run(async()=>{atmForm.value={t,pin:'',limit:10000,interval:600,history:await bridge.api('/atm/history','POST',{id:t.id})};});
+}
+async function configureAtm(disable){
+  const form=atmForm.value;
+  await run(async()=>{
+    await bridge.api('/atm','POST',{id:form.t.id,disable,origin:new URL(location.href).origin,pin:disable?undefined:await pinProof(form.pin,form.t.cashier_link),limit_sat:Number(form.limit),interval:Number(form.interval)});
+    atmForm.value=null;await loadAdmin();notice.value=disable?'ATM disabled.':'ATM configured. Grant payment permission under More actions.';
+  });
+  form.pin='';
+}
+async function issueAtm(){
+  const form=withdraw.value;
+  await run(async()=>{
+    const voucher=await bridge.api('/terminal/'+link.value+'/atm','POST',{amount:Number(form.amount),pin:await pinProof(form.pin,link.value)});
+    const code=bech32.encode('lnurl',bech32.toWords(new TextEncoder().encode(voucher.url)),false).toUpperCase();
+    form.voucher=voucher;form.code=code;form.qr=await QRCode.toDataURL(code,{width:280,margin:3});
+  });
+  form.pin='';
+}
+async function checkAtm(){
+  const form=withdraw.value;
+  await run(async()=>{form.voucher=await bridge.api('/terminal/'+link.value+'/atm-status?id='+encodeURIComponent(form.voucher.id));});
+}
+async function stockCatalog(){
+  await run(async()=>{stockForm.value={inventories:await bridge.api('/inventories'),inventory:''};});
+}
+async function importStock(){
+  const inventory=stockForm.value.inventory;
+  if(!await ask('Replace this catalog with active Stock Manager items? Review prices and taxes after import.'))return;
+  await run(async()=>{
+    const id=catalog.value.id;
+    const {products}=await bridge.api('/catalog','POST',{id,inventory});
+    const settings=await bridge.api('/terminals/'+id);
+    catalog.value=await bridge.api('/terminals','POST',{...settings,products,stock:{inventory,ids:products.map(p=>p.id)}});
+    stockForm.value=null;await loadAdmin();
+  });
+}
+async function syncStock(c){
+  if(!await ask('Deduct purchased items from Stock Manager? Each receipt is applied once.'))return;
+  await run(async()=>{
+    const {updated}=await bridge.api('/stock','POST',{checkout_id:c.id});
+    sales.value.rows.find(row=>row.id===c.id).stockMessage='Synced '+updated+' items';
+  });
+}
+const tabAttempt=ref(null);
+async function requestTab(){
+  if(tabAttempt.value){
+    const previous=tabAttempt.value;
+    if(keypad.value||JSON.stringify(previous.items)!==JSON.stringify(items.value)||previous.tip!==tip.value||previous.note!==note.value){
+      if(!await ask('The cart changed. Check the original request with the owner before sending a different cart. Start a new request?'))return;
+      tabAttempt.value=null;
+    }
+  }
+  if(!tabAttempt.value){
+    if(keypad.value&&view.value==='keypad'&&!addCustom())return;
+    if(!preview.value){error.value='Enter an amount or add items first.';return;}
+    if(!await ask('Send '+money(preview.value.total_minor)+' for owner approval? This does not mark the sale paid.'))return;
+    tabAttempt.value={action_id:crypto.randomUUID(),items:clone(items.value),tip:tip.value,note:note.value};
+  }
+  await run(async()=>{
+    const {id}=await bridge.api('/terminal/'+link.value+'/request-tab','POST',tabAttempt.value);
+    tabAttempt.value=null;await clearCart();notice.value='Tab request '+id+' sent for approval.';
+  });
+}
+async function reviewTabs(t){
+  await run(async()=>{tabReview.value={requests:await bridge.api('/tab-requests','POST',{id:t.id}),tabs:await bridge.api('/tabs')};});
+}
+async function approveTab(row,reject){
+  if(!await ask(reject?'Discard this request?':'Charge '+money(row.sale.total_minor,row.sale.currency)+' to the selected tab?'))return;
+  await run(async()=>{
+    if(!reject)row.status='posting';
+    await bridge.api('/approve-tab','POST',{id:row.id,tab:row.tab,reject});
+    tabReview.value.requests=tabReview.value.requests.filter(r=>r.id!==row.id);
+  });
+}
 const bridge=createBridge(),local=cartStorage(bridge),appearance=appearanceStorage(bridge);
 const loading=ref(true),busy=ref(false),error=ref(''),notice=ref(''),isPublic=ref(false),link=ref('');
 const terminals=ref([]),meta=ref({wallets:[],currencies:['sat'],providers:[]}),editor=ref(null);
@@ -278,8 +358,10 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',handleKeypad);docume
                       <q-btn flat dense size="xs" color="blue" icon="edit" class="q-ml-sm" @click="edit(props.row)" :disable="busy" aria-label="Edit PoS"><q-tooltip>Edit PoS</q-tooltip></q-btn>
                       <q-btn flat dense size="xs" color="pink" icon="cancel" @click="disable(props.row)" :disable="busy||!props.row.active" aria-label="Disable PoS"><q-tooltip>Disable PoS</q-tooltip></q-btn>
                       <q-btn flat dense size="xs" icon="more_vert" aria-label="More actions" :disable="busy"><q-menu><q-list dense>
+                        <q-item clickable v-close-popup @click="setupAtm(props.row)"><q-item-section>ATM &amp; withdrawals</q-item-section></q-item>
+                        <q-item clickable v-close-popup @click="reviewTabs(props.row)"><q-item-section>Review tab requests</q-item-section></q-item>
                         <q-item clickable v-close-popup @click="showSales(props.row)"><q-item-section>Sales &amp; receipts</q-item-section></q-item>
-                        <q-item v-if="props.row.tip_wallet||props.row.revenue_address" clickable v-close-popup @click="background(props.row)"><q-item-section>Payment permission</q-item-section></q-item>
+                        <q-item v-if="props.row.atm_enabled||props.row.tip_wallet||props.row.revenue_address" clickable v-close-popup @click="background(props.row)"><q-item-section>Payment permission</q-item-section></q-item>
                         <q-item clickable v-close-popup @click="rotate(props.row)"><q-item-section>Replace links</q-item-section></q-item>
                         <q-item clickable v-close-popup @click="deleteTerminal(props.row)"><q-item-section class="text-negative">Delete PoS</q-item-section></q-item>
                       </q-list></q-menu></q-btn>
@@ -297,6 +379,7 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',handleKeypad);docume
                         <q-btn unelevated color="primary" label="Add Item" @click="editItem()" :disable="busy||catalog.products.length>=100" />
                         <q-btn outline color="grey" label="Delete All" @click="deleteItems()" :disable="busy||!catalog.products.length" />
                         <q-space /><q-btn-dropdown outline color="primary" label="Import/Export" :disable="busy"><q-list>
+                          <q-item clickable v-close-popup @click="stockCatalog"><q-item-section>Import from Stock Manager</q-item-section></q-item>
                           <q-item clickable v-close-popup @click="showImport=true;error=''"><q-item-section>Import JSON</q-item-section></q-item>
                           <q-item clickable v-close-popup @click="exportItems"><q-item-section>Export to CSV</q-item-section></q-item>
                         </q-list></q-btn-dropdown>
@@ -327,6 +410,8 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',handleKeypad);docume
           </template>
           <q-space />
           <q-fab color="primary" icon="keyboard_arrow_down" active-icon="close" direction="down" padding="sm" aria-label="PoS options">
+            <q-fab-action v-if="terminal.atm_enabled" color="primary" icon="atm" label="ATM" @click="withdraw={amount:null,pin:''};error=''" :disable="busy||!!cashierAttempt" />
+            <q-fab-action v-if="terminal.tabs_enabled" color="primary" icon="tab" label="Request tab" @click="requestTab" :disable="busy||!!cashierAttempt" />
             <q-fab-action color="primary" icon="receipt" label="Receipts" @click="recent" :disable="busy" />
             <q-fab-action v-if="fullscreenAvailable" color="primary" :icon="fullscreen?'fullscreen_exit':'fullscreen'" :label="fullscreen?'Exit fullscreen':'Fullscreen'" @click="toggleFullscreen" :disable="busy" />
             <q-fab-action color="primary" :icon="view==='products'?'dialpad':'point_of_sale'" :label="view==='products'?'PoS View':'Cart View'" @click="switchView" />
@@ -400,6 +485,7 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',handleKeypad);docume
             </template>
           </div></q-expansion-item>
           <q-expansion-item icon="point_of_sale" label="Checkout" caption="Price adjustments and remote payments"><div class="q-pa-md q-gutter-y-md">
+            <q-checkbox v-model="editor.tabs_enabled" label="Let cashiers request OpenTabs charges for owner approval" />
             <q-checkbox v-model="editor.allow_price_adjustment" label="Allow cart item price adjustment" />
             <q-checkbox v-model="editor.remote_enabled" label="Enable remote (to trigger payments on external device)" />
           </div></q-expansion-item>
@@ -443,6 +529,55 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',handleKeypad);docume
     </q-card>
   </q-dialog>
 
+  <q-dialog :model-value="!!atmForm" @hide="atmForm=null" :persistent="busy"><q-card v-if="atmForm" class="lnbits__dialog-card q-pa-lg q-gutter-y-sm">
+    <h2 class="text-h6 q-ma-none">ATM · {{atmForm.t.name}}</h2>
+    <p>Withdraw from the terminal wallet. Use a unique random PIN. Keep the cashier link private. Changing the PIN invalidates unclaimed codes.</p>
+    <q-input filled v-model="atmForm.pin" type="password" maxlength="12" inputmode="numeric" autocomplete="new-password" label="New ATM PIN (8–12 digits)" />
+    <q-input filled v-model="atmForm.limit" type="number" label="Maximum sats per code" />
+    <q-input filled v-model="atmForm.interval" type="number" label="Cooldown in seconds (60–86400)" />
+    <p v-if="error" class="text-negative">{{error}}</p>
+    <q-card-actions><q-btn color="primary" label="Save PIN & limits" @click="configureAtm(false)" :disable="busy" />
+      <q-btn flat v-if="atmForm.t.atm_enabled" color="negative" label="Disable ATM" @click="configureAtm(true)" :disable="busy" />
+      <q-btn flat label="Close" v-close-popup /></q-card-actions>
+    <p v-if="atmForm.history.length">Withdrawals marked review require a wallet history check before issuing another code.</p>
+    <div v-for="v in atmForm.history" :key="v.id" class="text-caption" style="overflow-wrap:anywhere">{{timestamp(v.expires-180)}} · {{v.amount}} sats · {{v.status}} · {{v.payment_hash}}</div>
+  </q-card></q-dialog>
+  <q-dialog :model-value="!!withdraw" @hide="withdraw=null" :persistent="busy"><q-card v-if="withdraw" class="lnbits__dialog-card q-pa-lg q-gutter-y-md">
+    <h2 class="text-h6 q-ma-none">ATM withdrawal</h2>
+    <template v-if="!withdraw.voucher">
+      <q-input filled v-model="withdraw.amount" type="number" label="Amount in sats" />
+      <q-input filled v-model="withdraw.pin" type="password" autocomplete="off" maxlength="12" inputmode="numeric" label="ATM PIN" />
+      <q-btn label="Create withdrawal" color="primary" @click="issueAtm" :loading="busy" />
+    </template>
+    <template v-else>
+      <p>{{withdraw.voucher.amount}} sats · {{withdraw.voucher.status}}</p>
+      <template v-if="withdraw.voucher.status==='issued'"><img :src="withdraw.qr" alt="One-time LNURL withdrawal" style="width:100%;max-width:280px" />
+        <p>Scan with a Lightning wallet. Anyone with this code can withdraw before {{timestamp(withdraw.voucher.expires)}}.</p>
+        <q-btn flat label="Copy LNURL" @click="copy(withdraw.code)" />
+      </template>
+      <p v-if="withdraw.voucher.status==='review'">Check wallet history before issuing another withdrawal.</p>
+      <q-btn label="Check status" color="primary" @click="checkAtm" :loading="busy" />
+    </template>
+    <p v-if="error" class="text-negative">{{error}}</p><q-btn flat label="Close" v-close-popup />
+  </q-card></q-dialog>
+  <q-dialog :model-value="!!stockForm" @hide="stockForm=null" :persistent="busy"><q-card v-if="stockForm" class="lnbits__dialog-card q-pa-lg q-gutter-y-md">
+    <h2 class="text-h6 q-ma-none">Stock Manager</h2>
+    <q-select filled label="Inventory" v-model="stockForm.inventory" :options="stockForm.inventories" option-label="name" option-value="id" emit-value map-options />
+    <p v-if="error" class="text-negative">{{error}}</p><q-btn label="Replace catalog" color="primary" @click="importStock" :disable="!stockForm.inventory||busy" /><q-btn flat label="Close" v-close-popup />
+  </q-card></q-dialog>
+  <q-dialog :model-value="!!tabReview" @hide="tabReview=null" :persistent="busy"><q-card v-if="tabReview" class="lnbits__dialog-card q-pa-lg q-gutter-y-md">
+    <h2 class="text-h6 q-ma-none">OpenTabs requests</h2>
+    <p v-if="!tabReview.requests.length">No pending requests.</p>
+    <div v-for="row in tabReview.requests" :key="row.id" class="q-mb-lg">
+      <b>{{money(row.sale.total_minor,row.sale.currency)}} · {{timestamp(row.created_at)}}</b>
+      <div v-for="(line,i) in row.sale.items" :key="i">{{line.quantity}} × {{line.title}}</div>
+      <p>{{row.sale.note}} · {{row.id}}</p>
+      <q-select filled label="Customer tab" v-model="row.tab" :options="tabReview.tabs" option-label="name" option-value="id" emit-value map-options :disable="row.status==='posting'||busy"/>
+      <q-btn :label="row.status==='posting'?'Retry same charge':'Approve charge'" color="primary" :disable="!row.tab||busy" @click="approveTab(row,false)" />
+      <q-btn flat label="Discard" v-if="row.status==='requested'" @click="approveTab(row,true)" :disable="busy" />
+    </div>
+    <p v-if="error" class="text-negative">{{error}}</p><q-btn flat label="Close" v-close-popup />
+  </q-card></q-dialog>
   <q-dialog v-model="showImport" position="top" :persistent="busy"><q-card class="lnbits__dialog-card q-pa-lg">
     <h2 class="text-h6 q-mt-none">Import Items</h2><p>Import a TPoS JSON item list. Add to your catalog or replace all items.</p>
     <p class="text-caption">Up to 100 items and 10 categories per item. Only small data images are supported. Remove remote image URLs before importing.</p>
@@ -546,7 +681,11 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',handleKeypad);docume
         <div class="row items-center justify-between q-mb-md"><span>{{sales.total}} checkouts</span><q-btn flat label="Export this page" @click="exportSales" :disable="busy" /></div>
         <q-markup-table flat>
           <thead><tr><th class="text-left">Date</th><th class="text-left">Total</th><th class="text-left">Method</th><th class="text-left">Status / shares</th><th class="text-left">Actions</th></tr></thead>
-          <tbody><tr v-for="c in sales.rows" :key="c.id"><td>{{timestamp(c.created_at)}}<div v-if="!salesTerminal.id" class="text-caption">{{c.terminal_name}}</div></td><td>{{money(c.sale.total_minor,c.sale.currency)}}<div v-if="receiptRate(c)" class="text-caption">{{receiptRate(c)}} at sale</div><div v-if="valueNow(c,salesRates)" class="text-caption">Now: {{valueNow(c,salesRates)}}</div></td><td>{{c.method}}</td><td>{{c.status}}<div v-for="(p,k) in c.payouts" :key="k" class="text-caption">{{k}}: {{p.state}} · {{p.amount_sat}} sats</div></td><td><q-btn flat label="Check" @click="reconcile(c)" :disable="busy" /><q-btn flat label="Receipt" @click="printOwnerReceipt(c)" :disable="busy||c.status!=='paid'" /></td></tr></tbody>
+          <tbody><tr v-for="c in sales.rows" :key="c.id"><td>{{timestamp(c.created_at)}}<div v-if="!salesTerminal.id" class="text-caption">{{c.terminal_name}}</div></td><td>{{money(c.sale.total_minor,c.sale.currency)}}<div v-if="receiptRate(c)" class="text-caption">{{receiptRate(c)}} at sale</div><div v-if="valueNow(c,salesRates)" class="text-caption">Now: {{valueNow(c,salesRates)}}</div></td><td>{{c.method}}</td><td>{{c.status}}<div v-for="(p,k) in c.payouts" :key="k" class="text-caption">{{k}}: {{p.state}} · {{p.amount_sat}} sats</div></td><td><q-btn flat label="Check" @click="reconcile(c)" :disable="busy" /><template v-if="c.status==='paid'">
+            <q-btn flat label="Orderdesk" @click="open(orderUrl(c.id))" :disable="busy" />
+            <q-btn flat label="Copy ID" @click="copy(c.id)" :disable="busy" />
+            <q-btn v-if="c.has_stock" flat label="Sync stock" @click="syncStock(c)" :disable="busy" />
+            <div class="text-caption">{{c.stockMessage}}</div></template><q-btn flat label="Receipt" @click="printOwnerReceipt(c)" :disable="busy||c.status!=='paid'" /></td></tr></tbody>
         </q-markup-table>
         <p class="text-caption q-mt-md">Shares marked “review” or “pending” need checking in the wallet. PoS never resends an uncertain payment automatically.</p><p v-if="error" role="alert" class="text-negative">{{error}}</p>
       </q-card-section>

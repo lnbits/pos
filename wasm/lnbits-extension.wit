@@ -1,6 +1,9 @@
 package lnbits:extension;
 
 interface host {
+  record http-response { status-code: u32, headers: list<tuple<string,string>>, body: string }
+  record extension-request { extension-id: string, method: string, path: string, body: option<string> }
+  extension-api-request: func(request: extension-request) -> http-response;
   record storage-get-request { table: string, id: string }
   record storage-get-response { data-json: option<string> }
   record storage-set-request { table: string, data-json: string }
@@ -81,7 +84,15 @@ interface onchain {
   payment-status: func(request: status-request) -> status-response;
 }
 
+interface utils-lightning {
+  record bolt { bolt11: string }
+  record valid { valid: bool }
+  record invoice { payment-hash: option<string>, amount-msat: option<u64>, expires-at: option<u64> }
+  validate-invoice: func(request: bolt) -> valid;
+  decode-invoice: func(request: bolt) -> invoice;
+}
 world pos {
+  import utils-lightning;
   import host;
   import utils-currencies;
   import onchain;
@@ -102,4 +113,18 @@ world pos {
   export sales: func(request-json: string) -> string;
   export reconcile: func(request-json: string) -> string;
   export record-payment: func(request-json: string) -> string;
+  export manifest: func(request-json: string) -> string;
+  export configure-atm: func(request-json: string) -> string;
+  export issue-atm: func(request-json: string) -> string;
+  export atm-status: func(request-json: string) -> string;
+  export atm-history: func(request-json: string) -> string;
+  export offer: func(request-json: string) -> string;
+  export redeem: func(request-json: string) -> string;
+  export inventories: func(request-json: string) -> string;
+  export catalog: func(request-json: string) -> string;
+  export apply-stock: func(request-json: string) -> string;
+  export request-tab: func(request-json: string) -> string;
+  export requests: func(request-json: string) -> string;
+  export tabs: func(request-json: string) -> string;
+  export approve-tab: func(request-json: string) -> string;
 }

@@ -6,11 +6,11 @@
 
 **Development status:** the WASM component and browser assets build successfully. Source tests and compiled-component checks pass against the core commit below. Manual visual checks remain pending. Treat this as a development release.
 
-The on-chain host calls are checked against local core commit `a8aee7649`, including real address allocation and owner isolation. Visual browser checks remain pending approval to open a disposable demo account.
+The current CI baseline is [LNbits dev 65ac92cb](https://github.com/lnbits/lnbits/commit/65ac92cb83845e841560c122f2f4f53720c8f9ae). Use this revision or newer with public web manifests, authenticated WASM calls and the background-payment destination checks.
 
 The owner screen follows TPoS's terminal table, expandable Items table and settings sections. The cashier uses the same four-column keypad with implicit decimal entry, product grid/list, right-hand cart, options menu and tip flow. PoS keeps its own name and logo and uses core's theme. Only supported payment methods are shown.
 
-PoS 0.3.1 requires core's `reserve_address_public` host API and extended wallet summaries, available at `lnbits/lnbits` commit `a8aee7649db24aaba93892652bfbbef8cb7a28c7` on `feat/wasm-onchain-checkouts`. Older core builds cannot load this component, even with on-chain payments disabled. TPoS behavior was reviewed at `80e0290fc3939d936674ded918407c5feb056727`. A version number alone does not guarantee that a core build has these WASM APIs.
+The declared minimum version is 1.8.0-rc1. Earlier builds with that version number may lack the host features above.
 
 ## Included features
 
@@ -25,7 +25,25 @@ PoS 0.3.1 requires core's `reserve_address_public` host API and extended wallet 
 - Separate Lightning tip wallets and Lightning-address revenue shares, subject to core background-payment grants.
 - A separate customer display with websocket refresh hints and polling; mobile layout, fullscreen cashier mode where the browser supports it, and live core theme updates.
 
-Excluded from this port: Watchonly, cash recording, NFC/card-reader hardware, ATM/password flows, Inventory/Orders/Tabs integrations, remote image downloads and PWA installation. These need capabilities beyond the supported flow used here. Hosted fiat and on-chain tips stay in their respective receiving wallets.
+Cash recording, hardware NFC readers, remote image downloads and Watchonly remain outside this port. Core wallets provide on-chain checkout.
+
+## Staff terminals and ATM
+
+Open a staff or display link over HTTPS and use the browser’s install or Add to Home Screen command. Each link gets its own scoped manifest. Treat the installed app as a private credential. Rotating links revokes access through the old URL.
+
+Under **More actions → ATM & withdrawals**, choose a unique random 8–12 digit PIN, a maximum withdrawal in sats and a 60–86400 second cooldown between issues. Select **Payment permission** and grant the smallest necessary limit. External payments require the external destination policy. Use a dedicated low-balance wallet. The amount is the exact payout in sats and excludes routing fees.
+
+At the terminal select **ATM**, enter sats and the PIN, then show the one-use LNURL QR only to the intended recipient. A new code invalidates the previous one. Codes expire in three minutes. The terminal checks five failed attempts before a fifteen-minute lockout. Browser WebCrypto derives a credential with PBKDF2-SHA256 (600,000 iterations) scoped to the cashier link. The guest stores a second salted digest. Protect the proof as a credential and exclude bodies and query strings from logs. A changed wallet, disabled terminal or rotated link requires reconfiguration.
+
+The one-worker sync lock serializes redemption. The guest reserves the invoice before sending. If the result is uncertain, check **ATM & withdrawals** and reconcile the hash with wallet history. Never issue a replacement until the owner knows the result.
+
+## Merchant integrations
+
+These are owner-authorized actions. Grant read/write access to the installed WASM targets under **extension.api.request**. The public cashier cannot call another extension with an owner token.
+
+- **Stock Manager**. In the expanded catalog, choose **Import/Export → Import from Stock Manager**. Select a matching-currency inventory of at most 100 products. Confirm replacement and review the imported snapshot. From a paid receipt, select **Sync stock** to deduct linked item quantities. Retries reuse per-receipt batch keys. This action does not reserve stock before checkout.
+- **OpenTabs**. Enable requests under Checkout. The staff menu sends a cart to **Review tab requests**. The owner selects a matching customer tab and approves the charge or discards the request. A charge records debt and never marks a Lightning sale paid. If a response is lost, check the ledger and retry only the same request and tab.
+- **Orderdesk**. Reconcile a paid receipt under **Sales & receipts**, then open **Orderdesk** and confirm the import. Requires the Orderdesk POS import route and read access from Orderdesk to POS. Orderdesk reads the owner-only receipt directly. The public receipt excludes wallet IDs and private status tokens.
 
 In keypad view, use digits, Backspace, `+`, Enter, and `C`/Escape for the matching keypad actions. Shortcuts are inactive in fields, dialogs and active checkouts; Enter on a focused button keeps that button's action. Fullscreen is in the PoS options menu. Enable **Prompt to print after payment** under the terminal's Receipts settings to offer receipt/order printing after payment; repeated status polls, receipt history and customer displays do not open extra prompts. Core still asks before printing.
 
@@ -73,11 +91,12 @@ All exports use core's per-owner `sync` lock. This lock is process-local: run on
 
 Work in `<LNbits data folder>/wasm_extensions/pos`. All business logic is in `src/`; `ui/` contains the sandbox UI; `storage/` contains the new schema and JSON migration; `wasm/lnbits-extension.wit` declares the existing host imports. No core changes are required.
 
-Dependencies are pinned in `package.json` and `package-lock.json`: Vue, QRCode, esbuild, Vue's SFC compiler, Jco and ComponentizeJS. The build precompiles Vue templates, bundles local assets and compiles the JavaScript guest into a WASM component. The UI loads core’s Vue, Quasar, Material Icons and LNbits CSS through the allowed asset proxy. It uses standard Quasar controls and follows core’s theme name, colors, dark mode and gradient setting; extension CSS only handles layout. It does not need runtime template evaluation or a CDN. Use Node.js 24.
+Dependencies are pinned in `package.json` and `package-lock.json`: Vue, QRCode, Noble Hashes, Scure Base, esbuild, Vue's SFC compiler, Jco and ComponentizeJS. The build precompiles Vue templates, bundles local assets and compiles the JavaScript guest into a WASM component. The UI loads core’s Vue, Quasar, Material Icons and LNbits CSS through the allowed asset proxy. It uses standard Quasar controls and follows core’s theme name, colors, dark mode and gradient setting; extension CSS only handles layout. It does not need runtime template evaluation or a CDN. Use Node.js 24.
 
-With a recent Node.js installed, source tests need no npm dependencies:
+Install the locked dependencies before running source tests.
 
 ```sh
+npm ci
 make check
 ```
 
