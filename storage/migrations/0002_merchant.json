@@ -52,6 +52,18 @@
         {
           "name": "voucher",
           "type": "string"
+        },
+        {
+          "name": "remaining_sat",
+          "type": "integer"
+        },
+        {
+          "name": "nonce",
+          "type": "string"
+        },
+        {
+          "name": "nonce_expires",
+          "type": "integer"
         }
       ]
     },
@@ -116,6 +128,10 @@
         {
           "name": "created_at",
           "type": "integer"
+        },
+        {
+          "name": "action_id",
+          "type": "string"
         }
       ]
     }

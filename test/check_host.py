@@ -1,5 +1,7 @@
 """Component/host integration checks against a local core checkout; no real payments."""
 import asyncio
+import hashlib
+import hmac
 from contextlib import nullcontext
 from importlib import import_module
 import json
@@ -104,10 +106,17 @@ async def check(contracts_only):
         metadata = await call("metadata", {})
         assert [w["id"] for w in metadata["wallets"]] == ["alice_wallet"]
         terminal = await call("save-terminal", {"name": "Test counter", "currency": "sat", "wallet": "alice_wallet", "remote_enabled": True, "products": [{"id": "product_coffee", "title": "Coffee", "price": "100"}]})
-        await call("configure-atm", {"id":terminal["id"], "pin":"3"*64, "limit_sat":500, "interval":300, "origin":"https://shop.example"})
-        atm = {"link":terminal["cashier_link"], "pin":"3"*64, "amount":300}
+        await call("configure-atm", {"id":terminal["id"], "credential":"3"*64, "limit_sat":500, "interval":300, "origin":"https://shop.example"})
+        atm = {"link":terminal["cashier_link"], "amount":300}
+        await call("atm-challenge", {"link":terminal["display_link"]}, public, ok=False)
         await call("issue-atm", {**atm, "link":terminal["display_link"]}, public, ok=False)
-        await call("issue-atm", {**atm, "pin":"1"*64}, public, ok=False)
+        challenge = await call("atm-challenge", atm, public)
+        await call("issue-atm", {**atm, "nonce":challenge["nonce"], "proof":"1"*64}, public, ok=False)
+        challenge = await call("atm-challenge", atm, public)
+        atm["nonce"] = challenge["nonce"]
+        digest = hashlib.sha256((challenge["salt"] + ":" + "3"*64).encode()).digest()
+        message = json.dumps(["pos:atm:issue:v1", atm["link"], 300, atm["nonce"]], separators=(",",":"))
+        atm["proof"] = hmac.new(digest, message.encode(), "sha256").hexdigest()
         code = await call("issue-atm", atm, public)
         assert code["amount"] == 300 and code["url"].endswith("/withdraw/"+code["id"])
         await call("issue-atm", atm, public, ok=False)

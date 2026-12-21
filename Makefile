@@ -1,6 +1,9 @@
 PYTHON ?= python3
-.PHONY: check test build package test-host test-contract test-ui
+.PHONY: check test build package test-host test-contract test-ui test-merchants
 check:
+	node --check src/atm.js
+	node --check src/merchants.js
+	node --check ui/pin.js
 	node --check src/domain.js
 	node --check src/onchain.js
 	node --check src/pos.js
@@ -28,3 +31,6 @@ test-contract:
 
 test-ui:
 	node test/check_ui.mjs
+
+test-merchants:
+	$(PYTHON) test/check_merchants.py

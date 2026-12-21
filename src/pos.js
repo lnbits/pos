@@ -18,7 +18,7 @@ export function createPos(host) {
     const row = db.get('links',identifier(link));
     if (!row || row.revoked || (write && row.role !== 'cashier')) fail('Terminal is unavailable.');
     const t = terminal(row.terminal_id);
-    if (!t.active || (row.role === 'display' && !payload(t).remote_enabled)) fail('Terminal is unavailable.');
+    if (!t.active || (row.role==='cashier' ? t.cashier_link!==link : row.role!=='display' || t.display_link!==link || !payload(t).remote_enabled)) fail('Terminal is unavailable.');
     return {row,t,settings:payload(t)};
   };
   const checkout = (id,terminalId) => {
@@ -123,10 +123,11 @@ export function createPos(host) {
       settings.tabs_enabled=input.tabs_enabled===true;
       if(input.stock){
         if(!Array.isArray(input.stock.ids)||input.stock.ids.length>100)fail('Invalid inventory.');
-        settings.stock={inventory:identifier(input.stock.inventory),ids:input.stock.ids.map(identifier)};
+        const ids=input.stock.ids.map(identifier).filter(id=>settings.products.some(product=>product.id===id));
+        if(ids.length)settings.stock={inventory:identifier(input.stock.inventory),ids};
       }
-      if(previous && (payload(previous).wallet!==settings.wallet) && db.get('atm',previous.id))db.delete('atm',previous.id);
       if (settings.provider && !host.providers().includes(settings.provider)) fail('Fiat provider is unavailable.');
+      if(previous && (!previous.active || payload(previous).wallet!==settings.wallet) && db.get('atm',previous.id))db.delete('atm',previous.id);
       const id=previous?.id || host.id('pos_');
       const row={id,active:append ? previous.active : true,cashier_link:previous?.cashier_link || host.id('cash_'),display_link:previous?.display_link || host.id('display_'),last_created:previous?.last_created || 0,latest_checkout:previous?.latest_checkout || '',data_json:JSON.stringify(settings)};
       if (!previous) {
@@ -137,13 +138,16 @@ export function createPos(host) {
       return {...settings,id,active:row.active,cashier_link:row.cashier_link,display_link:row.display_link};
     },
     disableTerminal(input) {
-      const t=terminal(input.id); t.active=false; save('terminals',t); if(db.get('atm',t.id))db.delete('atm',t.id); notify(t);
+      const t=terminal(input.id); if(db.get('atm',t.id))db.delete('atm',t.id);
+      t.active=false; save('terminals',t); notify(t);
       return {disabled:true};
     },
     deleteTerminal(input) {
       const t=terminal(input.id);
       // Disable first: interruption during revocation must leave every link closed.
-      t.active=false; save('terminals',t); if(db.get('atm',t.id))db.delete('atm',t.id); notify(t);
+      t.active=false; save('terminals',t);
+      if(db.get('atm',t.id))db.delete('atm',t.id);
+      notify(t);
       for (const id of [t.cashier_link,t.display_link]) {
         const link=db.get('links',id); if (link) save('links',{...link,revoked:true});
       }
@@ -153,6 +157,7 @@ export function createPos(host) {
     rotateLinks(input) {
       const t=terminal(input.id);
       // Revoke first. Partial failure fails closed; the owner can retry.
+      if(db.get('atm',t.id))db.delete('atm',t.id);
       for (const id of [t.cashier_link,t.display_link]) {
         const link=db.get('links',id); if (link) save('links',{...link,revoked:true});
       }
@@ -201,7 +206,7 @@ export function createPos(host) {
       const tipSats=proportion(sats,sale.tip_minor,sale.total_minor);
       const data={sale:{...sale,exchange_rate:rate},fingerprint,terminal_name:settings.name,amount_sat:sats,
         ...(method==='onchain' ? {onchain_attempt:onchainAttempt} : {}),
-        stock:settings.stock,
+        stock:settings.stock && sale.items.some(item=>settings.stock.ids.includes(item.product_id)) ? settings.stock : undefined,
         business:{name:settings.business_name,address:settings.business_address,vat_id:settings.business_vat_id,only_show_sats_on_bitcoin:settings.only_show_sats_on_bitcoin},
         tip:settings.tip_wallet && settings.tip_wallet!==settings.wallet ? {wallet:settings.tip_wallet,amount:tipSats} : null,
         revenue:settings.revenue_address ? {address:settings.revenue_address,amount:proportion(sats-tipSats,percent(settings.revenue_percent),10000)} : null};

@@ -1,6 +1,6 @@
 <script setup>
 import {ref,computed,watch,onMounted,onBeforeUnmount} from 'vue';
-import {pinProof} from './pin.js';
+import {pinProof,authorizeWithdrawal} from './pin.js';
 import {bech32} from '@scure/base';
 import QRCode from 'qrcode';
 import {createBridge} from './bridge.js';
@@ -13,12 +13,12 @@ import {createCheckoutCompletion,receiptRate,currentFiatValue,receiptHtml} from 
 const atmForm=ref(null),withdraw=ref(null),stockForm=ref(null),tabReview=ref(null);
 const orderUrl=id=>new URL('/ext/orderdesk/import/'+encodeURIComponent(id),location.href).href;
 async function setupAtm(t){
-  await run(async()=>{atmForm.value={t,pin:'',limit:10000,interval:600,history:await bridge.api('/atm/history','POST',{id:t.id})};});
+  await run(async()=>{atmForm.value={t,pin:'',limit:10000,budget:10000,interval:600,history:await bridge.api('/atm/history','POST',{id:t.id})};});
 }
 async function configureAtm(disable){
   const form=atmForm.value;
   await run(async()=>{
-    await bridge.api('/atm','POST',{id:form.t.id,disable,origin:new URL(location.href).origin,pin:disable?undefined:await pinProof(form.pin,form.t.cashier_link),limit_sat:Number(form.limit),interval:Number(form.interval)});
+    await bridge.api('/atm','POST',{id:form.t.id,disable,origin:new URL(location.href).origin,credential:disable?undefined:await pinProof(form.pin,form.t.cashier_link),limit_sat:Number(form.limit),budget_sat:Number(form.budget),interval:Number(form.interval)});
     atmForm.value=null;await loadAdmin();notice.value=disable?'ATM disabled.':'ATM configured. Grant payment permission under More actions.';
   });
   form.pin='';
@@ -26,7 +26,11 @@ async function configureAtm(disable){
 async function issueAtm(){
   const form=withdraw.value;
   await run(async()=>{
-    const voucher=await bridge.api('/terminal/'+link.value+'/atm','POST',{amount:Number(form.amount),pin:await pinProof(form.pin,link.value)});
+    const amount=Number(form.amount);
+    const challenge=await bridge.api('/terminal/'+link.value+'/atm-challenge','POST');
+    const proof=await authorizeWithdrawal(form.pin,link.value,amount,challenge);
+    form.pin='';
+    const voucher=await bridge.api('/terminal/'+link.value+'/atm','POST',proof);
     const code=bech32.encode('lnurl',bech32.toWords(new TextEncoder().encode(voucher.url)),false).toUpperCase();
     form.voucher=voucher;form.code=code;form.qr=await QRCode.toDataURL(code,{width:280,margin:3});
   });
@@ -83,8 +87,13 @@ async function reviewTabs(t){
 async function approveTab(row,reject){
   if(!await ask(reject?'Discard this request?':'Charge '+money(row.sale.total_minor,row.sale.currency)+' to the selected tab?'))return;
   await run(async()=>{
-    if(!reject)row.status='posting';
-    await bridge.api('/approve-tab','POST',{id:row.id,tab:row.tab,reject});
+    try {
+      await bridge.api('/approve-tab','POST',{id:row.id,tab:row.tab,reject});
+    } catch (e) {
+      // Reopen to read the persisted binding after a lost response.
+      tabReview.value=null;
+      throw e;
+    }
     tabReview.value.requests=tabReview.value.requests.filter(r=>r.id!==row.id);
   });
 }
@@ -186,7 +195,7 @@ function quantity(p){return items.value.filter(l=>l.product_id===p.id).reduce((s
 function subtract(p){if(cashierAttempt.value)return;const i=items.value.findLastIndex(l=>l.product_id===p.id);if(i<0)return;if(items.value[i].quantity>1)items.value[i].quantity--;else items.value.splice(i,1);}
 function press(key){if(cashierAttempt.value)return;if(key==='⌫')keypad.value=keypad.value.slice(0,-1);else if(key==='C'){keypad.value='';items.value=items.value.filter(l=>l.product_id);tip.value='0';}else if(/^\d$/.test(key)){try{keypadAmount(keypad.value+key,currentCurrency.value);keypad.value+=key;}catch{error.value='Amount is too large.';}}}
 function handleKeypad(event){
-  if(loading.value||busy.value||!isPublic.value||terminal.value?.role!=='cashier'||view.value!=='keypad'||cashierAttempt.value||invoice.value||showTips.value||showMethods.value||showNote.value||lineEditor.value||share.value||showHistory.value||showHeld.value||confirmation.value||printPrompt.value||document.querySelector('.q-dialog,.q-menu'))return;
+  if(loading.value||busy.value||withdraw.value||!isPublic.value||terminal.value?.role!=='cashier'||view.value!=='keypad'||cashierAttempt.value||invoice.value||showTips.value||showMethods.value||showNote.value||lineEditor.value||share.value||showHistory.value||showHeld.value||confirmation.value||printPrompt.value||document.querySelector('.q-dialog,.q-menu'))return;
   if(event.key==='Escape'&&document.fullscreenElement)return;
   const key=keypadShortcut(event);if(!key)return;
   event.preventDefault();
@@ -409,7 +418,7 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',handleKeypad);docume
             <q-input dense filled v-model="search" label="Filter" clearable @clear="search=''" class="catalog-filter"><template #append><q-icon name="search" /></template></q-input>
           </template>
           <q-space />
-          <q-fab color="primary" icon="keyboard_arrow_down" active-icon="close" direction="down" padding="sm" aria-label="PoS options">
+          <q-fab color="primary" icon="keyboard_arrow_down" active-icon="close" direction="down" vertical-actions-align="right" padding="sm" aria-label="PoS options">
             <q-fab-action v-if="terminal.atm_enabled" color="primary" icon="atm" label="ATM" @click="withdraw={amount:null,pin:''};error=''" :disable="busy||!!cashierAttempt" />
             <q-fab-action v-if="terminal.tabs_enabled" color="primary" icon="tab" label="Request tab" @click="requestTab" :disable="busy||!!cashierAttempt" />
             <q-fab-action color="primary" icon="receipt" label="Receipts" @click="recent" :disable="busy" />
@@ -531,16 +540,17 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',handleKeypad);docume
 
   <q-dialog :model-value="!!atmForm" @hide="atmForm=null" :persistent="busy"><q-card v-if="atmForm" class="lnbits__dialog-card q-pa-lg q-gutter-y-sm">
     <h2 class="text-h6 q-ma-none">ATM · {{atmForm.t.name}}</h2>
-    <p>Withdraw from the terminal wallet. Use a unique random PIN. Keep the cashier link private. Changing the PIN invalidates unclaimed codes.</p>
+    <p>Withdraw from the terminal wallet. Use a unique random PIN. Keep the cashier link private. Saving resets the total budget and invalidates unclaimed codes. Reconcile any uncertain payments first.</p>
     <q-input filled v-model="atmForm.pin" type="password" maxlength="12" inputmode="numeric" autocomplete="new-password" label="New ATM PIN (8–12 digits)" />
     <q-input filled v-model="atmForm.limit" type="number" label="Maximum sats per code" />
+    <q-input filled v-model="atmForm.budget" type="number" label="Total sats until owner reset" />
     <q-input filled v-model="atmForm.interval" type="number" label="Cooldown in seconds (60–86400)" />
     <p v-if="error" class="text-negative">{{error}}</p>
     <q-card-actions><q-btn color="primary" label="Save PIN & limits" @click="configureAtm(false)" :disable="busy" />
       <q-btn flat v-if="atmForm.t.atm_enabled" color="negative" label="Disable ATM" @click="configureAtm(true)" :disable="busy" />
       <q-btn flat label="Close" v-close-popup /></q-card-actions>
     <p v-if="atmForm.history.length">Withdrawals marked review require a wallet history check before issuing another code.</p>
-    <div v-for="v in atmForm.history" :key="v.id" class="text-caption" style="overflow-wrap:anywhere">{{timestamp(v.expires-180)}} · {{v.amount}} sats · {{v.status}} · {{v.payment_hash}}</div>
+    <div v-for="v in atmForm.history" :key="v.id" class="text-caption withdrawal-history">{{timestamp(v.expires-180)}} · {{v.amount}} sats · {{v.status}} · {{v.payment_hash}}</div>
   </q-card></q-dialog>
   <q-dialog :model-value="!!withdraw" @hide="withdraw=null" :persistent="busy"><q-card v-if="withdraw" class="lnbits__dialog-card q-pa-lg q-gutter-y-md">
     <h2 class="text-h6 q-ma-none">ATM withdrawal</h2>
@@ -551,8 +561,9 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',handleKeypad);docume
     </template>
     <template v-else>
       <p>{{withdraw.voucher.amount}} sats · {{withdraw.voucher.status}}</p>
-      <template v-if="withdraw.voucher.status==='issued'"><img :src="withdraw.qr" alt="One-time LNURL withdrawal" style="width:100%;max-width:280px" />
+      <template v-if="withdraw.voucher.status==='issued'"><img :src="withdraw.qr" alt="One-time LNURL withdrawal" class="qr withdrawal-qr" />
         <p>Scan with a Lightning wallet. Anyone with this code can withdraw before {{timestamp(withdraw.voucher.expires)}}.</p>
+        <q-input filled readonly label="One-time LNURL" :model-value="withdraw.code" />
         <q-btn flat label="Copy LNURL" @click="copy(withdraw.code)" />
       </template>
       <p v-if="withdraw.voucher.status==='review'">Check wallet history before issuing another withdrawal.</p>
@@ -728,6 +739,8 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',handleKeypad);docume
 .q-dialog .wide-dialog {width:780px;max-width:calc(100vw - 32px)}
 .qr {display:block;width:360px;max-width:100%;height:auto;margin-left:auto;margin-right:auto}
 .small-qr {width:260px}
+.withdrawal-qr {width:280px}
+.withdrawal-history {overflow-wrap:anywhere}
 @media(max-width:599px) {
   .product-grid {grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
   .product-image {height:85px}

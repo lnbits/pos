@@ -31,17 +31,19 @@ Cash recording, hardware NFC readers, remote image downloads and Watchonly remai
 
 Open a staff or display link over HTTPS and use the browser’s install or Add to Home Screen command. Each link gets its own scoped manifest. Treat the installed app as a private credential. Rotating links revokes access through the old URL.
 
-Under **More actions → ATM & withdrawals**, choose a unique random 8–12 digit PIN, a maximum withdrawal in sats and a 60–86400 second cooldown between issues. Select **Payment permission** and grant the smallest necessary limit. External payments require the external destination policy. Use a dedicated low-balance wallet. The amount is the exact payout in sats and excludes routing fees.
+Under **More actions → ATM & withdrawals**, choose a unique random 8–12 digit PIN, a per-code limit, a total budget in sats and a 60–86400 second cooldown. Both limits are capped at 100 million sats. Select **Payment permission** and grant the smallest necessary limit. External payments require the external destination policy. Use a dedicated low-balance wallet. The budget counts payouts and excludes routing fees.
 
-At the terminal select **ATM**, enter sats and the PIN, then show the one-use LNURL QR only to the intended recipient. A new code invalidates the previous one. Codes expire in three minutes. The terminal checks five failed attempts before a fifteen-minute lockout. Browser WebCrypto derives a credential with PBKDF2-SHA256 (600,000 iterations) scoped to the cashier link. The guest stores a second salted digest. Protect the proof as a credential and exclude bodies and query strings from logs. A changed wallet, disabled terminal or rotated link requires reconfiguration.
+At the terminal select **ATM**, enter sats and the PIN, then show the one-use LNURL QR only to the intended recipient. A new code invalidates the previous one. Codes expire in three minutes. Five failed PIN attempts lock the terminal ATM for fifteen minutes. Changing the wallet, disabling the terminal or rotating its link requires fresh ATM setup.
 
-The one-worker sync lock serializes redemption. The guest reserves the invoice before sending. If the result is uncertain, check **ATM & withdrawals** and reconcile the hash with wallet history. Never issue a replacement until the owner knows the result.
+WebCrypto derives a credential in the browser with PBKDF2-SHA256 (600,000 iterations) scoped to the cashier link. Only owner setup sends this credential. PoS stores a salted SHA-256 digest in private storage and uses it to check a cashier HMAC over the operation, link, amount and a 90-second single-use nonce. Protect the digest and setup credential like passwords. Exclude request bodies, secret links and query strings from audit, proxy and application logs. Use HTTPS.
+
+PoS uses `ext.storage.transaction` to commit a voucher claim, charge the budget and reserve the invoice hash before dispatch. The cooldown applies at issue and again at redemption. A pending, lost or inconsistent payment response leaves the claim in review and blocks new codes. Check **ATM & withdrawals**, reconcile the hash with wallet history, then configure a fresh PIN and remaining budget. Never reset a budget or issue a replacement until the owner knows the result.
 
 ## Merchant integrations
 
 These are owner-authorized actions. Grant read/write access to the installed WASM targets under **extension.api.request**. The public cashier cannot call another extension with an owner token.
 
-- **Stock Manager**. In the expanded catalog, choose **Import/Export → Import from Stock Manager**. Select a matching-currency inventory of at most 100 products. Confirm replacement and review the imported snapshot. From a paid receipt, select **Sync stock** to deduct linked item quantities. Retries reuse per-receipt batch keys. This action does not reserve stock before checkout.
+- **Stock Manager**. In the expanded catalog, choose **Import/Export → Import from Stock Manager**. Select a matching-currency inventory of at most 100 products. Confirm replacement and review the imported snapshot. From a paid receipt, select **Sync stock** to deduct linked item quantities. Retries reuse per-receipt batch keys. Stock Manager floors available quantities at zero and omits unchanged or untracked items. This action does not reserve stock before checkout.
 - **OpenTabs**. Enable requests under Checkout. The staff menu sends a cart to **Review tab requests**. The owner selects a matching customer tab and approves the charge or discards the request. A charge records debt and never marks a Lightning sale paid. If a response is lost, check the ledger and retry only the same request and tab.
 - **Orderdesk**. Reconcile a paid receipt under **Sales & receipts**, then open **Orderdesk** and confirm the import. Requires the Orderdesk POS import route and read access from Orderdesk to POS. Orderdesk reads the owner-only receipt directly. The public receipt excludes wallet IDs and private status tokens.
 
@@ -113,6 +115,7 @@ npm ci
 make build
 LNBITS_CORE_PATH=/path/to/lnbits make test-ui
 LNBITS_CORE_PATH=/path/to/lnbits make test-host PYTHON=/path/to/lnbits/.venv/bin/python
+POS_PEERS_PATH=/path/to/peers LNBITS_CORE_PATH=/path/to/lnbits make test-merchants PYTHON=/path/to/lnbits/.venv/bin/python
 make package
 ```
 
@@ -120,13 +123,15 @@ make package
 
 `test-ui` executes core's real Vue and Quasar scripts in entrypoint order with small browser stubs. It catches startup failures such as loading Quasar before `document.body` exists, and checks dark/light mode with origin storage unavailable. It does not replace visual browser checks.
 
-GitHub Actions runs `make check` on pull requests and pushes to `main`, then builds with Node.js 24 and `npm ci`, checks that committed browser assets are current, and packages the extension. It runs `make test-ui` and tests the extracted ZIP with `make test-host` against core commit `4cfe9e6e471e71a3087b74d1c776b74054b4822a`, which includes the required public on-chain reservation API and bigint status bindings. Core uses Python 3.12 and its locked runtime dependencies. These checks use temporary databases and mocked payments. The tested ZIP and SHA-256 checksum are kept as workflow artifacts for 14 days. Update the pinned core commit in `.github/workflows/ci.yml` when changing host API requirements.
+`test-merchants` needs the compiled `stockmanager`, `orderdesk` and `opentabs` repositories under `POS_PEERS_PATH`. It upgrades an existing PoS database, checks account tokens and permissions, and settles a sale and concurrent withdrawal with FakeWallet in disposable SQLite. Only the fiat accounting rate is stubbed.
+
+GitHub Actions runs `make check` on pull requests and pushes to `main`, then builds with Node.js 24 and `npm ci`, checks that committed browser assets are current, and packages the extension. It runs `make test-ui` and tests the extracted ZIP with `make test-host test-merchants`. Core and the three peer commits are pinned in `.github/workflows/ci.yml`. Core uses Python 3.12 and its locked runtime dependencies. The tested ZIP and SHA-256 checksum are kept as workflow artifacts for 14 days.
 
 Pushing a stable `vX.Y.Z` tag runs the same checks and publishes that tested ZIP and checksum as GitHub release assets. The tag, extension manifest, npm package and lockfile versions must agree. Pull requests have read-only repository permissions; only the tagged release job can publish. Release publishing uses the built-in GitHub token. The workflow can also be run manually for checks.
 
 After publishing, the workflow opens a PR in `lnbits/lnbits-extensions-wasm` using the shared `EXT_GITHUB` secret. That token needs permission to push a registry branch and create a PR. The entry points to the published runtime ZIP, with its verified SHA-256 hash, rather than the source archive. The registry's WASM validator checks the package before the entry is changed. Rerunning a failed registry job reuses the version's branch and open PR; it rejects replacing a newer PoS release. Registry PRs still need maintainer review and merge.
 
-Verified: `make check` (70 tests), `make package`, `make test-ui` and `make test-host`; real core on-chain allocation, token checks, confirmation rules and allocation failures are exercised with temporary wallets and synthetic scan data. HTTP checks cover the local owner page, metadata and terminal list, with served UI assets matching the build. Earlier HTTP checks also covered anonymous Lightning checkout, retry reuse, customer-display data and paid status. No real-money payments were used. The production dependency audit is clean; the full audit reports a moderate minimatch issue in Jco's development-only dependency chain.
+`make check` runs 86 tests covering the source and UI helpers, including PIN tampering and replay, lockouts, voucher and payment integrity, and retry handling for merchant calls.
 
 Before production use, finish a manual browser check through the real core wrapper, including desktop/mobile checkout, display updates and print/CSV/payment-permission dialogs. Live Bitcoin transactions, hosted fiat and external revenue payouts have not been exercised with live providers.
 

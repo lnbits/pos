@@ -1,19 +1,35 @@
 import {validateInvoice,decodeInvoice} from 'lnbits:extension/utils-lightning';
-import {extensionApiRequest,storageGet,storageSet,storageDelete,storageGetPaginated,createInvoicePublic,invoiceStatus,refreshPayment,createFiatInvoicePublic,listFiatProviders,listUserWallets,payInvoice,payLnurl,websocketPublish,randomId,now} from 'lnbits:extension/host';
+import {storageStartTransaction,storageCommitTransaction,storageRollbackTransaction,extensionApiRequest,storageGet,storageSet,storageDelete,storageGetPaginated,createInvoicePublic,invoiceStatus,refreshPayment,createFiatInvoicePublic,listFiatProviders,listUserWallets,payInvoice,payLnurl,websocketPublish,randomId,now} from 'lnbits:extension/host';
 import {listCurrencies,rate} from 'lnbits:extension/utils-currencies';
 import {reserveAddressPublic,paymentStatus} from 'lnbits:extension/onchain';
 import {createPos,invoke} from './pos.js';
 
+let txId;
 const pos=createPos({
   valid:bolt11=>validateInvoice({bolt11}).valid,
   decode:bolt11=>decodeInvoice({bolt11}),
   request:extensionApiRequest,
   db:{
-    get(table,id) { const value=storageGet({table,id}).dataJson; return value ? JSON.parse(value) : null; },
-    set(table,row) { if(!storageSet({table,dataJson:JSON.stringify(row)}).ok)throw Error('Storage unavailable'); },
-    delete(table,id) { storageDelete({table,id}); },
+    transaction(action) {
+      const tx=storageStartTransaction();
+      txId=tx.txId;
+      let value;
+      try {
+        value=action();
+      } catch(error) {
+        storageRollbackTransaction(tx);
+        throw error;
+      } finally {
+        txId=undefined;
+      }
+      if(!storageCommitTransaction(tx).ok)throw Error('Storage commit unavailable');
+      return value;
+    },
+    get(table,id) { const value=storageGet({table,id,txId}).dataJson; return value ? JSON.parse(value) : null; },
+    set(table,row) { if(!storageSet({table,txId,dataJson:JSON.stringify(row)}).ok)throw Error('Storage unavailable'); },
+    delete(table,id) { if(!storageDelete({table,id,txId}).ok)throw Error('Storage unavailable'); },
     list(table,filters,limit,offset) {
-      const page=storageGetPaginated({table,filtersJson:JSON.stringify(filters),search:'',searchFields:[],sortBy:table==='checkouts' ? 'created_at' : 'id',descending:true,limit,offset});
+      const page=storageGetPaginated({table,txId,filtersJson:JSON.stringify(filters),search:'',searchFields:[],sortBy:table==='checkouts' ? 'created_at' : table==='vouchers' ? 'expires' : 'id',descending:true,limit,offset});
       return {rows:JSON.parse(page.rowsJson),total:Number(page.total)};
     }
   },
@@ -59,6 +75,7 @@ function protocol(method,json) {
 }
 export const manifest = json=>JSON.stringify(JSON.parse(invoke(pos,'manifest',json)).data||{});
 export const configureAtm = json=>invoke(pos,'configureAtm',json);
+export const atmChallenge = json=>invoke(pos,'atmChallenge',json);
 export const issueAtm = json=>invoke(pos,'issueAtm',json);
 export const atmStatus = json=>invoke(pos,'atmStatus',json);
 export const atmHistory = json=>invoke(pos,'atmHistory',json);

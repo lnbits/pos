@@ -107,6 +107,11 @@
         "sync": true
       },
       {
+        "name": "atm-challenge",
+        "visibility": "public",
+        "sync": true
+      },
+      {
         "name": "issue-atm",
         "visibility": "public",
         "sync": true
@@ -346,6 +351,19 @@
     },
     {
       "method": "POST",
+      "path": "/terminal/{link}/atm-challenge",
+      "export": "atm-challenge",
+      "auth": "public",
+      "path_params": {
+        "link": "link"
+      },
+      "ownerContext": {
+        "table": "links",
+        "idParam": "link"
+      }
+    },
+    {
+      "method": "POST",
       "path": "/terminal/{link}/atm",
       "export": "issue-atm",
       "auth": "public",
@@ -462,6 +480,10 @@
     {
       "id": "ext.storage.write",
       "description": "Save terminals, checkout receipts and payment attempts."
+    },
+    {
+      "id": "ext.storage.transaction",
+      "description": "Atomically authorize and reserve ATM withdrawals and merchant actions."
     },
     {
       "id": "wallet.list",

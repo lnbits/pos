@@ -83,6 +83,30 @@ jobs:
           path: .ci/lnbits
           persist-credentials: false
 
+      - name: Checkout stockmanager component
+        uses: actions/checkout@v7
+        with:
+          repository: lnbits/stockmanager
+          ref: 5262d869b11bec5f4ad6cfa3aed7e0432ac7220a
+          path: .ci/stockmanager
+          persist-credentials: false
+
+      - name: Checkout opentabs component
+        uses: actions/checkout@v7
+        with:
+          repository: lnbits/opentabs
+          ref: 3cea75c3830607f6908437954748e4be6131c9c6
+          path: .ci/opentabs
+          persist-credentials: false
+
+      - name: Checkout orderdesk component
+        uses: actions/checkout@v7
+        with:
+          repository: lnbits/orderdesk
+          ref: f4f4c693017ae705bdf972eb030e08788bcbe1f7
+          path: .ci/orderdesk
+          persist-credentials: false
+
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           python-version: '3.12'
@@ -98,10 +122,11 @@ jobs:
 
       - name: Test the installable ZIP against core
         env:
+          POS_PEERS_PATH: ${{ github.workspace }}/.ci
           POS_ARTIFACT_ROOT: ${{ runner.temp }}/pos-package/pos
         run: |
           unzip -q dist/pos-*.zip -d "$RUNNER_TEMP/pos-package"
-          make test-host PYTHON="$LNBITS_CORE_PATH/.venv/bin/python"
+          make test-host test-merchants PYTHON="$LNBITS_CORE_PATH/.venv/bin/python"
 
       - name: Checksum package
         working-directory: dist

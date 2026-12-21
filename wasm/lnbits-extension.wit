@@ -4,15 +4,20 @@ interface host {
   record http-response { status-code: u32, headers: list<tuple<string,string>>, body: string }
   record extension-request { extension-id: string, method: string, path: string, body: option<string> }
   extension-api-request: func(request: extension-request) -> http-response;
-  record storage-get-request { table: string, id: string }
+  record transaction { tx-id: string }
+  record outcome { ok: bool }
+  storage-start-transaction: func() -> transaction;
+  storage-commit-transaction: func(request: transaction) -> outcome;
+  storage-rollback-transaction: func(request: transaction) -> outcome;
+  record storage-get-request { table: string, id: string, tx-id: option<string> }
   record storage-get-response { data-json: option<string> }
-  record storage-set-request { table: string, data-json: string }
+  record storage-set-request { table: string, data-json: string, tx-id: option<string> }
   record storage-set-response { ok: bool }
-  record storage-delete-request { table: string, id: string }
+  record storage-delete-request { table: string, id: string, tx-id: option<string> }
   record storage-delete-response { ok: bool }
   record storage-paginated-request {
     table: string, filters-json: string, search: string, search-fields: list<string>,
-    sort-by: string, descending: bool, limit: u32, offset: u32
+    sort-by: string, descending: bool, limit: u32, offset: u32, tx-id: option<string>
   }
   record storage-paginated-response { rows-json: string, total: u64 }
   record invoice-public-request {
@@ -115,6 +120,7 @@ world pos {
   export record-payment: func(request-json: string) -> string;
   export manifest: func(request-json: string) -> string;
   export configure-atm: func(request-json: string) -> string;
+  export atm-challenge: func(request-json: string) -> string;
   export issue-atm: func(request-json: string) -> string;
   export atm-status: func(request-json: string) -> string;
   export atm-history: func(request-json: string) -> string;
