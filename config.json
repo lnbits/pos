@@ -3,7 +3,7 @@
   "name": "PoS",
   "tile": "/pos/static/assets/icon.png",
   "short_description": "Your Bitcoin counter. Products, tips, Lightning and on-chain checkout, powered by LNbits.",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "min_lnbits_version": "1.8.0-rc1",
   "extension_type": "wasm",
   "wasm": {

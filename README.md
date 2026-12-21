@@ -6,7 +6,7 @@
 
 **Development status:** the WASM component and browser assets build successfully. Source tests and compiled-component checks pass against the core commit below. Manual visual checks remain pending. Treat this as a development release.
 
-The current CI baseline is [LNbits dev 65ac92cb](https://github.com/lnbits/lnbits/commit/65ac92cb83845e841560c122f2f4f53720c8f9ae). Use this revision or newer with public web manifests, authenticated WASM calls and the background-payment destination checks.
+The current CI baseline is [LNbits dev 1e194543](https://github.com/lnbits/lnbits/commit/1e19454393f2f3b8479ec2decd1e1ff636c20ea8). Use this revision or newer with public web manifests, authenticated WASM calls and the background-payment destination checks.
 
 The owner screen follows TPoS's terminal table, expandable Items table and settings sections. The cashier uses the same four-column keypad with implicit decimal entry, product grid/list, right-hand cart, options menu and tip flow. PoS keeps its own name and logo and uses core's theme. Only supported payment methods are shown.
 
@@ -119,7 +119,7 @@ POS_PEERS_PATH=/path/to/peers LNBITS_CORE_PATH=/path/to/lnbits make test-merchan
 make package
 ```
 
-`test-host` executes the compiled component against core's actual host imports. It checks real on-chain address allocation, bound tokens, retries, partial/confirmed payments, stale scans and owner isolation using temporary wallets and synthetic scan data. It also checks core's query-parameter conversion for payment status. `package` creates `dist/pos-0.3.1.zip` with only the runtime files. Core must install this release ZIP, not a GitHub source ZIP: source includes a Python test helper, which is deliberately excluded from the WASM release. Reactivate the extension (or restart the development server) after rebuilding so core warms the new component before serving requests.
+`test-host` executes the compiled component against core's actual host imports. It checks real on-chain address allocation, bound tokens, retries, partial/confirmed payments, stale scans and owner isolation using temporary wallets and synthetic scan data. It also checks core's query-parameter conversion for payment status. `package` creates `dist/pos-0.4.0.zip` with only the runtime files. Core must install this release ZIP, not a GitHub source ZIP: source includes a Python test helper, which is deliberately excluded from the WASM release. Reactivate the extension (or restart the development server) after rebuilding so core warms the new component before serving requests.
 
 `test-ui` executes core's real Vue and Quasar scripts in entrypoint order with small browser stubs. It catches startup failures such as loading Quasar before `document.body` exists, and checks dark/light mode with origin storage unavailable. It does not replace visual browser checks.
 
@@ -127,9 +127,11 @@ make package
 
 GitHub Actions runs `make check` on pull requests and pushes to `main`, then builds with Node.js 24 and `npm ci`, checks that committed browser assets are current, and packages the extension. It runs `make test-ui` and tests the extracted ZIP with `make test-host test-merchants`. Core and the three peer commits are pinned in `.github/workflows/ci.yml`. Core uses Python 3.12 and its locked runtime dependencies. The tested ZIP and SHA-256 checksum are kept as workflow artifacts for 14 days.
 
-Pushing a stable `vX.Y.Z` tag runs the same checks and publishes that tested ZIP and checksum as GitHub release assets. The tag, extension manifest, npm package and lockfile versions must agree. Pull requests have read-only repository permissions; only the tagged release job can publish. Release publishing uses the built-in GitHub token. The workflow can also be run manually for checks.
+Pushing a stable `vX.Y.Z` tag runs the same checks and publishes that tested ZIP and checksum as GitHub release assets. The tag, extension manifest, npm package and lockfile versions must agree. Pull requests have read-only repository permissions; only the stable release and preview jobs can publish. Release publishing uses the built-in GitHub token. The workflow can also be run manually for checks.
 
-After publishing, the workflow opens a PR in `lnbits/lnbits-extensions-wasm` using the shared `EXT_GITHUB` secret. That token needs permission to push a registry branch and create a PR. The entry points to the published runtime ZIP, with its verified SHA-256 hash, rather than the source archive. The registry's WASM validator checks the package before the entry is changed. Rerunning a failed registry job reuses the version's branch and open PR; it rejects replacing a newer PoS release. Registry PRs still need maintainer review and merge.
+Development prereleases use **Run workflow** on main with **Publish verified development prerelease** enabled. This publishes the tested package without creating a stable registry PR.
+
+After stable publication, the workflow opens a PR in `lnbits/lnbits-extensions-wasm` using the shared `EXT_GITHUB` secret. That token needs permission to push a registry branch and create a PR. The entry points to the published runtime ZIP, with its verified SHA-256 hash, rather than the source archive. The registry's WASM validator checks the package before the entry is changed. Rerunning a failed registry job reuses the version's branch and open PR; it rejects replacing a newer PoS release. Registry PRs still need maintainer review and merge.
 
 `make check` runs 86 tests covering the source and UI helpers, including PIN tampering and replay, lockouts, voucher and payment integrity, and retry handling for merchant calls.
 

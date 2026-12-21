@@ -6,6 +6,11 @@ on:
     branches: [main]
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
   workflow_dispatch:
+    inputs:
+      publish_preview:
+        description: Publish verified development prerelease
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -79,7 +84,7 @@ jobs:
         with:
           repository: lnbits/lnbits
           # Public manifests, extension.api.request and background payment safeguards.
-          ref: 65ac92cb83845e841560c122f2f4f53720c8f9ae
+          ref: 1e19454393f2f3b8479ec2decd1e1ff636c20ea8
           path: .ci/lnbits
           persist-credentials: false
 
@@ -139,6 +144,7 @@ jobs:
           path: |
             dist/pos-*.zip
             dist/SHA256SUMS
+            RELEASE.md
           if-no-files-found: error
           retention-days: 14
 
@@ -154,7 +160,6 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: pos-package
-          path: dist
 
       - name: Publish tested ZIP and checksum
         working-directory: dist
@@ -279,3 +284,28 @@ jobs:
               --body "Automated PoS registry update using the verified runtime ZIP and SHA-256 checksum published at https://github.com/lnbits/pos/releases/tag/$RELEASE_TAG." \
               --head "$REGISTRY_BRANCH" --base main
           fi
+
+  preview:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_preview
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: pos-package
+      - name: Publish the verified development prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && sha256sum -c SHA256SUMS)
+          zip=(dist/*.zip)
+          test "${#zip[@]}" -eq 1
+          version=$(unzip -p "${zip[0]}" pos/config.json | jq -er '.version')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f ref="refs/tags/v$version" -f sha="$GITHUB_SHA" --silent
+          gh release create "v$version" "${zip[0]}" dist/SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --prerelease --notes-file RELEASE.md
