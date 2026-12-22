@@ -17,7 +17,7 @@ import uvicorn
 CORE = Path(os.environ["LNBITS_CORE_PATH"]).resolve()
 SOURCE = "https://fixtures.invalid/extensions-dev.json"
 EXT = "pos"
-PREVIOUS_SHA256 = "b7e993d23c44cf5c6575fe056412ccd72f98a94d88dd07bab742c67dd5d4d03f"
+PREVIOUS_SHA256 = "d6ed180b678f7f06c190ff1c8444f54e0ac4f9ee8b70ca22bc79d56de47e1496"
 OLD, NEW = [Path(p).resolve() for p in sys.argv[1:]]
 assert hashlib.sha256(OLD.read_bytes()).hexdigest() == PREVIOUS_SHA256
 
@@ -130,9 +130,13 @@ async def exercise(base, releases):
         assert before["products"][0]["title"] == "Coffee"
         await install(releases[1])
         assert (await call(route))["products"] == before["products"]
+        public = await call("/terminal/" + terminal["cashier_link"])
+        assert public["cash_enabled"] is False
+        from cash_host import check_cash
         from images_host import check_images
 
         await check_images(api, call, base, token, terminal)
+        await check_cash(api, call, base, token, wallet)
         print("Verified stored data after upgrade", EXT, flush=True)
 
 

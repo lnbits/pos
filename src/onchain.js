@@ -1,13 +1,4 @@
-import {fail,integer,object,text} from './domain.js';
-
-export function onchainFingerprint(input) {
-  if(!Array.isArray(input.items)||input.items.length<1||input.items.length>100)fail('Add between 1 and 100 cart lines.');
-  const items=input.items.map(line=>{
-    object(line);
-    return {product_id:line.product_id,title:line.product_id?undefined:line.title,price:line.price,quantity:line.quantity,note:line.note||''};
-  });
-  return JSON.stringify({items,tip:input.tip||'0',note:input.note||''});
-}
+import {fail,integer,text} from './domain.js';
 
 // The checkout is saved before allocation. Core allocates a NEW address on every
 // call, so an uncertain response/save must never trigger another reservation.

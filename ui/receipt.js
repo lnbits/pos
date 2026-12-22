@@ -16,7 +16,7 @@ export function createCheckoutCompletion() {
 
 export function receiptRate(checkout) {
   const {currency,exchange_rate:rate}=checkout.sale;
-  if(currency==='sat' || !Number.isFinite(rate) || rate<=0 || (checkout.method==='fiat' && checkout.business?.only_show_sats_on_bitcoin!==false))return '';
+  if(checkout.method==='cash' || currency==='sat' || !Number.isFinite(rate) || rate<=0 || (checkout.method==='fiat' && checkout.business?.only_show_sats_on_bitcoin!==false))return '';
   return `Rate: ${rate.toLocaleString(undefined,{maximumFractionDigits:8})} sats/${currency}`;
 }
 
@@ -40,7 +40,7 @@ export function receiptHtml(c,order,money,timestamp) {
     lines.push(receiptRate(c),`Subtotal: ${price(s.subtotal_minor)}`,
       `Tax${s.tax_inclusive?' (included)':''}: ${price(s.tax_minor)}`,
       `Tip: ${price(s.tip_minor)}`,`Total: ${price(s.total_minor)}`);
-    if(c.method==='lightning'||c.method==='onchain'||!b.only_show_sats_on_bitcoin)
+    if(c.method==='lightning'||c.method==='onchain'||(c.method==='fiat'&&!b.only_show_sats_on_bitcoin))
       lines.push(`Bitcoin amount: ${c.amount_sat} sats`);
     if(c.onchain)lines.push(`Network: ${c.onchain.network}`,`Address: ${c.onchain.address}`);
   }

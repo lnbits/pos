@@ -1,8 +1,8 @@
 import {importImage,deleteImage,checkImages} from './images.js';
 import {atm} from './atm.js';
 import {merchants} from './merchants.js';
-import {InputError, object, identifier, integer, normalizeTerminal, calculateSale, publicTerminal, digits, percent, proportion, fail} from './domain.js';
-import {reserveOnchain,readOnchain,onchainView,onchainFingerprint} from './onchain.js';
+import {InputError, object, identifier, integer, normalizeTerminal, cartFingerprint, calculateSale, cashAmount, publicTerminal, digits, percent, proportion, fail} from './domain.js';
+import {reserveOnchain,readOnchain,onchainView} from './onchain.js';
 
 // The host scopes every private storage operation to its invocation owner.
 // All state-changing exports additionally use core's per-owner sync lock.
@@ -41,6 +41,8 @@ export function createPos(host) {
     return {id,status,method,created_at,amount_sat,terminal_name,has_stock:!!payload(c).stock,sale:{currency,total_minor,tax_minor,tip_minor,exchange_rate}};
   };
   const settle = (c,sendShares=true) => {
+    // Cash is a direct ledger entry. It has no provider invoice to poll.
+    if (c.method==='cash') return c;
     if (c.method==='onchain') {
       if (c.status==='creating') return c;
       const data=payload(c);
@@ -105,8 +107,8 @@ export function createPos(host) {
     },
     listTerminals() {
       return db.list('terminals',{},100,0).rows.map(t=>{
-        const {name,currency,provider,tips_enabled,tip_wallet,revenue_address,revenue_percent,remote_enabled,wallet,products}=payload(t);
-        return {atm_enabled:active(t),name,currency,provider,tips_enabled,tip_wallet,revenue_address,revenue_percent,remote_enabled,wallet,product_count:products.length,id:t.id,active:t.active,cashier_link:t.cashier_link,display_link:t.display_link};
+        const {name,currency,provider,cash_enabled,tips_enabled,tip_wallet,revenue_address,revenue_percent,remote_enabled,wallet,products}=payload(t);
+        return {atm_enabled:active(t),name,currency,provider,cash_enabled:cash_enabled===true,tips_enabled,tip_wallet,revenue_address,revenue_percent,remote_enabled,wallet,product_count:products.length,id:t.id,active:t.active,cashier_link:t.cashier_link,display_link:t.display_link};
       });
     },
     terminalSettings(input) {
@@ -188,14 +190,18 @@ export function createPos(host) {
       const action=identifier(input.action_id);
       const method=input.method;
       const prior=db.list('checkouts',{terminal_id:t.id,action_id:action},1,0).rows[0];
-      const onchainAttempt=method==='onchain' ? onchainFingerprint(input) : '';
-      if (prior?.method==='onchain') {
-        if (method!=='onchain' || payload(prior).onchain_attempt!==onchainAttempt) fail('Checkout retry does not match the original cart.');
+      const cash=method==='cash';
+      const attempt=method==='onchain' || cash ? cartFingerprint(input) : '';
+      // A cashier resuming a saved request must recover its original receipt,
+      // even after the owner edits the catalog or turns off that method.
+      if (prior?.method==='onchain' || prior?.method==='cash') {
+        const saved=payload(prior);
+        if (method!==prior.method || (cash ? saved.fingerprint : saved.onchain_attempt)!==attempt) fail('Checkout retry does not match the original cart.');
         return view(prior);
       }
-      if (!['lightning','fiat','onchain'].includes(method) || (method==='fiat' && !settings.provider) || (method==='onchain' && (!settings.onchain_enabled || !settings.onchain_wallet_id))) fail('Payment method is unavailable.');
+      if (!['lightning','fiat','onchain','cash'].includes(method) || (cash && (settings.cash_enabled!==true || !settings.fiat_wallet)) || (method==='fiat' && !settings.provider) || (method==='onchain' && (!settings.onchain_enabled || !settings.onchain_wallet_id))) fail('Payment method is unavailable.');
       const sale=calculateSale(settings,input);
-      const fingerprint=JSON.stringify({method,sale});
+      const fingerprint=cash ? attempt : JSON.stringify({method,sale});
       if (prior) {
         if (payload(prior).fingerprint !== fingerprint) fail('Checkout retry does not match the original cart.');
         return view(prior);
@@ -204,19 +210,30 @@ export function createPos(host) {
       if (now-t.last_created < 2) fail('Please wait before creating another checkout.');
       const open=db.list('checkouts',{terminal_id:t.id,status:'pending'},0,0).total + db.list('checkouts',{terminal_id:t.id,status:'creating'},0,0).total;
       if (open >= 100) fail('Too many open checkouts. Check pending sales in the owner screen.');
-      const rate=settings.currency==='sat' ? 1 : host.rate(settings.currency).rate;
-      if (!Number.isFinite(rate) || rate <= 0) fail('Exchange rate is unavailable.');
-      const sats=integer(Math.ceil(sale.total_minor / 10**digits(settings.currency) * rate),'Bitcoin amount',1,1e9);
-      const tipSats=proportion(sats,sale.tip_minor,sale.total_minor);
+      if (cash) cashAmount(sale);
+      const rate=cash ? null : settings.currency==='sat' ? 1 : host.rate(settings.currency).rate;
+      if (!cash && (!Number.isFinite(rate) || rate <= 0)) fail('Exchange rate is unavailable.');
+      const sats=cash ? null : integer(Math.ceil(sale.total_minor / 10**digits(settings.currency) * rate),'Bitcoin amount',1,1e9);
+      const tipSats=cash ? null : proportion(sats,sale.tip_minor,sale.total_minor);
       const data={sale:{...sale,exchange_rate:rate},fingerprint,terminal_name:settings.name,amount_sat:sats,
-        ...(method==='onchain' ? {onchain_attempt:onchainAttempt} : {}),
+        ...(method==='onchain' ? {onchain_attempt:attempt} : {}),
+        ...(cash ? {cash_token:host.id('confirm_'),cash_link:t.cashier_link} : {}),
         stock:settings.stock && sale.items.some(item=>settings.stock.ids.includes(item.product_id)) ? settings.stock : undefined,
         business:{name:settings.business_name,address:settings.business_address,vat_id:settings.business_vat_id,only_show_sats_on_bitcoin:settings.only_show_sats_on_bitcoin},
-        tip:settings.tip_wallet && settings.tip_wallet!==settings.wallet ? {wallet:settings.tip_wallet,amount:tipSats} : null,
-        revenue:settings.revenue_address ? {address:settings.revenue_address,amount:proportion(sats-tipSats,percent(settings.revenue_percent),10000)} : null};
-      const c={id:host.id('sale_'),terminal_id:t.id,action_id:action,wallet:method==='onchain' ? settings.onchain_wallet_id : method==='fiat' ? settings.fiat_wallet : settings.wallet,provider:method==='fiat' ? settings.provider : '',method,status:'creating',created_at:now,payment_hash:'',payment_request:'',amount_msat:method==='lightning' ? sats*1000 : 0,payouts_json:'{}',data_json:JSON.stringify(data)};
+        tip:!cash && settings.tip_wallet && settings.tip_wallet!==settings.wallet ? {wallet:settings.tip_wallet,amount:tipSats} : null,
+        revenue:!cash && settings.revenue_address ? {address:settings.revenue_address,amount:proportion(sats-tipSats,percent(settings.revenue_percent),10000)} : null};
+      const c={id:host.id('sale_'),terminal_id:t.id,action_id:action,wallet:method==='onchain' ? settings.onchain_wallet_id : method==='fiat' || cash ? settings.fiat_wallet : settings.wallet,provider:method==='fiat' ? settings.provider : '',method,status:cash ? 'pending' : 'creating',created_at:now,payment_hash:'',payment_request:'',amount_msat:method==='lightning' ? sats*1000 : 0,payouts_json:'{}',data_json:JSON.stringify(data)};
+      t.last_created=now; t.latest_checkout=c.id;
+      if (cash) {
+        db.transaction(()=>{
+          save('checkouts',c);
+          save('terminals',t);
+        });
+        notify(t);
+        return view(c);
+      }
       save('checkouts',c);
-      t.last_created=now; t.latest_checkout=c.id; save('terminals',t);
+      save('terminals',t);
       try {
         if (method==='onchain') {
           const reservation=reserveOnchain(host,c,settings,sats);
@@ -262,11 +279,75 @@ export function createPos(host) {
     },
     saleReceipt(input) {
       const c=checkout(input.checkoutId);
-      return {...view(c),terminal_id:c.terminal_id,wallet_id:c.wallet,amount_msat:c.amount_msat};
+      const approval=c.method==='cash' && c.status==='pending' ? {cash_token:payload(c).cash_token} : {};
+      return {...view(c),terminal_id:c.terminal_id,wallet_id:c.wallet,amount_msat:c.amount_msat,...approval};
+    },
+    recordCash(input) {
+      if (!['confirm','reject'].includes(input.action)) fail('Choose whether to record or reject this cash request.');
+      const confirm=input.action==='confirm';
+      const cashReceipt=()=>{
+        const c=checkout(input.checkout_id,identifier(input.id));
+        const data=payload(c),sale=data.sale;
+        if (c.method!=='cash' || !data.cash_token || input.cash_token!==data.cash_token ||
+            input.wallet_id!==c.wallet || input.currency!==sale.currency || input.total_minor!==sale.total_minor) {
+          fail('Review the original cash receipt before confirming.');
+        }
+        return {c,data,sale};
+      };
+      // Rates and wallet metadata must be read outside storage transactions.
+      // Core converts to whole sats and can otherwise record a zero credit.
+      let wallets;
+      if (confirm) {
+        const {c,sale}=cashReceipt();
+        if (c.status!=='pending') return view(c);
+        const rate=host.rate(sale.currency).rate;
+        const sats=cashAmount(sale)*rate;
+        if (!Number.isFinite(rate) || !Number.isFinite(sats) || rate<=0) fail('Exchange rate is unavailable.');
+        if (sats<1) fail('Cash must be worth at least one satoshi.');
+        wallets=host.wallets();
+      }
+      const {c,t,request}=db.transaction(()=>{
+        // Recheck the binding and reservation after the external reads.
+        const {c,data,sale}=cashReceipt();
+        if (c.status!=='pending') return {c};
+        const {t,settings}=confirm ? access(data.cash_link,true) : {t:db.get('terminals',c.terminal_id)};
+        let request;
+        if (confirm) {
+          if (t.id!==c.terminal_id || settings.cash_enabled!==true ||
+              settings.fiat_wallet!==c.wallet || settings.currency!==sale.currency ||
+              !wallets.some(w=>w.id===c.wallet && w.wallet_type==='fiat' && w.currency===sale.currency)) {
+            fail('The terminal or its fiat wallet changed. Review this sale manually.');
+          }
+          request={walletId:c.wallet,amount:cashAmount(sale),currency:sale.currency,memo:'PoS cash '+c.id};
+        }
+        c.status=confirm ? 'review' : 'failed';
+        save('checkouts',c);
+        return {c,t,request};
+      });
+      if (request) {
+        // Each call creates a new entry. Preserve its reference even if the
+        // rate changed or verification traps after core committed the payment.
+        const result=host.recordCashPayment(request);
+        if (result?.status==='success' && typeof result.paymentHash==='string' && /^[a-f0-9]{64}$/.test(result.paymentHash)) {
+          c.payment_hash=result.paymentHash;
+          save('checkouts',c);
+          const credit=host.refreshPayment(c.wallet,c.payment_hash);
+          const amount=typeof credit?.amountMsat==='bigint' ? Number(credit.amountMsat) : credit?.amountMsat;
+          if (credit?.paymentHash===c.payment_hash && credit.status==='success' &&
+              credit.success===true && credit.pending===false &&
+              Number.isSafeInteger(amount) && amount>0) {
+            c.amount_msat=amount;
+            c.status='paid';
+            save('checkouts',c);
+          }
+        }
+      }
+      if (t) notify(t);
+      return view(c);
     },
     reconcile(input) {
       const c=checkout(input.checkout_id,input.id ? terminal(input.id).id : undefined);
-      if (c.method!=='onchain' && c.payment_hash && c.status==='pending') host.refreshPayment(c.wallet,c.payment_hash);
+      if (c.method!=='onchain' && c.method!=='cash' && c.payment_hash && c.status==='pending') host.refreshPayment(c.wallet,c.payment_hash);
       // Authenticated refresh must not bypass background-payment grants.
       // A paid event or cashier poll handles configured payouts under those grants.
       return {...view(settle(c,false)),payouts:JSON.parse(c.payouts_json)};
@@ -276,7 +357,7 @@ export function createPos(host) {
       const binding=event.payment?.extension_context;
       if (event.extension!=='pos' || !binding || binding.extension_id!=='pos' || event.pending || event.status!=='success') return {ignored:true};
       const c=db.get('checkouts',binding.source_id);
-      if (!c || c.method==='onchain' || binding.wallet_id!==event.walletId || (c.payment_hash && c.payment_hash!==event.paymentHash)) return {ignored:true};
+      if (!c || c.method==='onchain' || c.method==='cash' || binding.wallet_id!==event.walletId || (c.payment_hash && c.payment_hash!==event.paymentHash)) return {ignored:true};
       // Recheck the host's immutable source binding, including early-settlement recovery.
       const status=host.invoiceStatus(event.paymentHash,c.id);
       if (!status.paid || status.pending || status.failed) return {ignored:true};

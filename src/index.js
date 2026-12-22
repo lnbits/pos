@@ -1,6 +1,6 @@
 import {validateInvoice,decodeInvoice} from 'lnbits:extension/utils-lightning';
 import {upload as uploadImage,getThumbnail,update as publishImage,get as getImage,delete as removeAsset} from 'lnbits:extension/assets';
-import {httpRequest,storageStartTransaction,storageCommitTransaction,storageRollbackTransaction,extensionApiRequest,storageGet,storageSet,storageDelete,storageGetPaginated,createInvoicePublic,invoiceStatus,refreshPayment,createFiatInvoicePublic,listFiatProviders,listUserWallets,payInvoice,payLnurl,websocketPublish,randomId,now} from 'lnbits:extension/host';
+import {httpRequest,storageStartTransaction,storageCommitTransaction,storageRollbackTransaction,extensionApiRequest,storageGet,storageSet,storageDelete,storageGetPaginated,createInvoicePublic,invoiceStatus,refreshPayment,recordCashPayment,createFiatInvoicePublic,listFiatProviders,listUserWallets,payInvoice,payLnurl,websocketPublish,randomId,now} from 'lnbits:extension/host';
 import {listCurrencies,rate} from 'lnbits:extension/utils-currencies';
 import {reserveAddressPublic,paymentStatus} from 'lnbits:extension/onchain';
 import {createPos,invoke} from './pos.js';
@@ -46,6 +46,7 @@ const pos=createPos({
   invoice:(sourceId,amount,currency,memo)=>createInvoicePublic({sourceId,amount,currency,memo,extra:[],descriptionHash:undefined,unhashedDescription:undefined}),
   invoiceStatus:(paymentHash,sourceId)=>invoiceStatus({paymentHash,sourceId}),
   refreshPayment:(walletId,checkingId)=>refreshPayment({walletId,checkingId}),
+  recordCashPayment,
   fiatInvoice:(sourceId,amount,currency,memo)=>createFiatInvoicePublic({sourceId,amount,currency,memo}),
   payInvoice:(walletId,paymentRequest,maxSat,description)=>payInvoice({walletId,paymentRequest,maxSat:BigInt(maxSat),description,extra:[]}),
   payLnurl:(walletId,lnurl,amount)=>payLnurl({walletId,lnurl,amount,currency:'sat',description:'PoS revenue share',comment:undefined,maxSat:BigInt(amount),extra:[],fetchOnly:false}),
@@ -69,6 +70,7 @@ export const historyRate = json=>invoke(pos,'historyRate',json);
 export const salesRate = json=>invoke(pos,'salesRate',json);
 export const saleReceipt = json=>invoke(pos,'saleReceipt',json);
 export const sales = json=>invoke(pos,'sales',json);
+export const recordCash = json=>invoke(pos,'recordCash',json);
 export const reconcile = json=>invoke(pos,'reconcile',json);
 export const recordPayment = json=>invoke(pos,'recordPayment',json);
 

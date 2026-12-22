@@ -73,8 +73,9 @@ export function normalizeTerminal(input, currencies, wallets) {
   const wallet = ownWallet(input.wallet, true, ['lightning','lightning-shared']);
   const tipWallet = ownWallet(input.tip_wallet, false, ['lightning','lightning-shared']);
   const provider = text(input.provider, 'provider', 30);
-  const fiatWallet = provider ? ownWallet(input.fiat_wallet, true, ['fiat']) : '';
-  if (provider && (currency === 'sat' || wallets.find(w => w.id === fiatWallet)?.currency?.toUpperCase() !== currency)) fail('Select a receiving wallet in the terminal currency.');
+  const cashEnabled = input.cash_enabled === true;
+  const fiatWallet = provider || cashEnabled ? ownWallet(input.fiat_wallet, true, ['fiat']) : '';
+  if (fiatWallet && (currency === 'sat' || wallets.find(w => w.id === fiatWallet)?.currency?.toUpperCase() !== currency)) fail('Select a receiving wallet in the terminal currency.');
   const onchainEnabled = input.onchain_enabled === true;
   const onchainId = onchainEnabled ? ownWallet(input.onchain_wallet_id, true, ['onchain']) : '';
   const onchainWallet = wallets.find(w => w.id === onchainId);
@@ -101,7 +102,7 @@ export function normalizeTerminal(input, currencies, wallets) {
   const result = {
     name:text(input.name,'terminal name',80,true), currency, wallet, tip_wallet:tipWallet,
     onchain_enabled:onchainEnabled, onchain_wallet_id:onchainId, onchain_network:onchainEnabled ? onchainWallet.onchain_network : '', onchain_zero_conf:input.onchain_zero_conf === true,
-    fiat_wallet:fiatWallet, provider, tax_inclusive:input.tax_inclusive !== false,
+    fiat_wallet:fiatWallet, provider, cash_enabled:cashEnabled, tax_inclusive:input.tax_inclusive !== false,
     tax_default:percent(input.tax_default)/100, allow_price_adjustment:input.allow_price_adjustment !== false,
     tips_enabled:input.tips_enabled === true, tip_options:tips.map(n => percent(n,'tip percentage')/100),
     revenue_address:revenueAddress, revenue_percent:revenueAddress ? percent(input.revenue_percent,'revenue percentage')/100 : 0,
@@ -112,6 +113,15 @@ export function normalizeTerminal(input, currencies, wallets) {
   };
   if (new TextEncoder().encode(JSON.stringify(result)).length > 48000) fail('Catalog is too large. Reduce images or products.');
   return result;
+}
+
+export function cartFingerprint(input) {
+  if(!Array.isArray(input.items)||input.items.length<1||input.items.length>100)fail('Add between 1 and 100 cart lines.');
+  const items=input.items.map(line=>{
+    object(line);
+    return {product_id:line.product_id,title:line.product_id?undefined:line.title,price:line.price,quantity:line.quantity,note:line.note||''};
+  });
+  return JSON.stringify({items,tip:input.tip||'0',note:input.note||''});
 }
 
 export function calculateSale(terminal, input) {
@@ -140,9 +150,18 @@ export function calculateSale(terminal, input) {
   return {items:lines,currency:terminal.currency,subtotal_minor:subtotal,tax_minor:tax,tax_inclusive:terminal.tax_inclusive,tip_minor:tip,total_minor:integer(base+tip,'sale total',1,1e12),note:text(input.note,'sale note',240)};
 }
 
+export function cashAmount(sale) {
+  // Core stores fiat transactions with at most three decimal places.
+  const places=digits(sale.currency);
+  if (!/^[A-Z]{3}$/.test(sale.currency) || (places>3 && sale.total_minor % 10**(places-3))) {
+    fail('Cash totals must be in fiat with at most three decimal places.');
+  }
+  return integer(sale.total_minor,'cash amount',1,1e12) / 10**places;
+}
+
 export function publicTerminal(t) {
   const {name,currency,tax_inclusive,tax_default,allow_price_adjustment,tips_enabled,tip_options,products,business_name,business_address,business_vat_id,only_show_sats_on_bitcoin} = t;
-  return {name,currency,tax_inclusive,tax_default,allow_price_adjustment,tips_enabled,tip_options,products,business_name,business_address,business_vat_id,only_show_sats_on_bitcoin,enable_receipt_print:t.enable_receipt_print===true,fiat_enabled:!!t.provider,onchain_enabled:t.onchain_enabled===true,onchain_network:t.onchain_enabled ? t.onchain_network : ''};
+  return {name,currency,tax_inclusive,tax_default,allow_price_adjustment,tips_enabled,tip_options,products,business_name,business_address,business_vat_id,only_show_sats_on_bitcoin,enable_receipt_print:t.enable_receipt_print===true,fiat_enabled:!!t.provider,cash_enabled:t.cash_enabled===true,onchain_enabled:t.onchain_enabled===true,onchain_network:t.onchain_enabled ? t.onchain_network : ''};
 }
 
 export function fail(message) { throw new InputError(message); }

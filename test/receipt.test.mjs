@@ -79,3 +79,11 @@ test('both layouts escape sale text and the order slip omits all prices',()=>{
   assert.match(order,/<td>2<\/td>/);
   assert.doesNotMatch(order,/price|Subtotal|Tax|Rate:|Total:|Tip:|USD|sats/);
 });
+
+test('cash receipts show the collected currency without a Bitcoin equivalent',()=>{
+  const cash={...receipt,method:'cash',amount_sat:null,business:{only_show_sats_on_bitcoin:false},sale:{...receipt.sale,total_minor:600,items:[]}};
+  const html=receiptHtml(cash,false,value=>String(value/100)+' USD',()=>'-');
+  assert.match(html,/Total: 6 USD/);
+  assert.doesNotMatch(html,/sats|Bitcoin amount|Rate:/);
+  assert.equal(currentFiatValue(cash,2000),null);
+});

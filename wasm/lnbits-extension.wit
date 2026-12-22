@@ -32,6 +32,8 @@ interface host {
   record invoice-status-response { paid: bool, pending: bool, failed: bool, amount-msat: s64 }
   record refresh-payment-request { wallet-id: string, checking-id: string }
   record refresh-payment-response { checking-id: string, payment-hash: string, status: string, amount-msat: u64, fee-msat: u64, pending: bool, success: bool }
+  record cash-request { wallet-id: string, amount: f64, currency: string, memo: option<string> }
+  record cash-response { payment-hash: string, status: string }
   record fiat-invoice-request { source-id: string, amount: f64, currency: string, memo: string }
   record fiat-invoice-response { payment-hash: string, payment-request: string, amount-msat: s64, fiat-provider: string }
   record providers-response { providers: list<string> }
@@ -64,6 +66,7 @@ interface host {
   create-invoice-public: func(request: invoice-public-request) -> invoice-response;
   invoice-status: func(request: invoice-status-request) -> invoice-status-response;
   refresh-payment: func(request: refresh-payment-request) -> refresh-payment-response;
+  record-cash-payment: func(request: cash-request) -> cash-response;
   create-fiat-invoice-public: func(request: fiat-invoice-request) -> fiat-invoice-response;
   list-fiat-providers: func() -> providers-response;
   list-user-wallets: func(request: wallets-request) -> wallets-response;
@@ -134,6 +137,7 @@ world pos {
   export sales-rate: func(request-json: string) -> string;
   export sale-receipt: func(request-json: string) -> string;
   export sales: func(request-json: string) -> string;
+  export record-cash: func(request-json: string) -> string;
   export reconcile: func(request-json: string) -> string;
   export record-payment: func(request-json: string) -> string;
   export manifest: func(request-json: string) -> string;
